@@ -1,6 +1,9 @@
 import { useEffect, useState } from "react";
 import { useCellData } from "../hooks/useCellData";
 import { getTelemetry } from "../api/cells";
+import TimeSeriesChart from "../components/TimeSeriesChart";
+
+const RANGE_MS = { "10m": 6e5, "1h": 36e5, "6h": 216e5, "24h": 864e5 };
 
 const STATUS_LABEL = {
   normal: { text: "정상", cls: "bg-green-100 text-green-700" },
@@ -14,16 +17,19 @@ const fmt = (v, d = 2) => (v == null ? "--" : v.toFixed(d));
 export default function CellDetailPage({ runId }) {
   const { cells, summary, run, stale, loading } = useCellData(runId);
   const [range, setRange] = useState("1h");   // 10m / 1h / 6h / 24h
-  const [history, setHistory] = useState([]);
+  // 요청한 기간(from~to, epoch ms)을 같이 들고 있어야 x축이 "선택한 기간" 전체를 그린다
+  const [history, setHistory] = useState({ items: [], from: null, to: null });
 
   // 장기 시계열은 DB(InfluxDB)에서 기간 단위로 받는다 — 명세서 4.3
   useEffect(() => {
     if (!runId) return;
-    const ms = { "10m": 6e5, "1h": 36e5, "6h": 216e5, "24h": 864e5 }[range];
-    const from = new Date(Date.now() - ms).toISOString();
-    getTelemetry(runId, { from, resolution: range === "10m" ? "1s" : "1m", limit: 2000 })
-      .then((r) => setHistory(r.data.items ?? []))
-      .catch(() => setHistory([]));
+    let cancelled = false;
+    const to = Date.now();
+    const from = to - RANGE_MS[range];
+    getTelemetry(runId, { from: new Date(from).toISOString(), resolution: range === "10m" ? "1s" : "1m", limit: 2000 })
+      .then((r) => { if (!cancelled) setHistory({ items: r.data.items ?? [], from, to }); })
+      .catch(() => { if (!cancelled) setHistory({ items: [], from, to }); });
+    return () => { cancelled = true; };
   }, [runId, range]);
 
   if (loading) return <div className="p-6 text-slate-500">불러오는 중…</div>;
@@ -80,10 +86,13 @@ export default function CellDetailPage({ runId }) {
       {/* 장기 그래프 — 전부 DB 기반 */}
       <div className="bg-white rounded p-4">
         <div className="text-sm font-semibold text-slate-700 mb-2">셀 전압 추이 (DB)</div>
-        {history.length === 0 ? (
+        {history.items.length === 0 ? (
           <div className="text-sm text-slate-400 py-12 text-center">데이터 없음</div>
         ) : (
-          <HistoryChart items={history} field="cell_voltage_v" unit="V" />
+          <TimeSeriesChart
+            items={history.items} field="cell_voltage_v" unit="V"
+            xMode="absolute" from={history.from} to={history.to}
+          />
         )}
       </div>
     </div>
@@ -96,40 +105,5 @@ function SummaryCard({ label, value }) {
       <div className="text-xs text-slate-500">{label}</div>
       <div className="text-lg font-semibold text-slate-800">{value}</div>
     </div>
-  );
-}
-
-function HistoryChart({ items, field, unit }) {
-  const W = 900, H = 220, PAD = 36;
-  const values = items.flatMap((s) => s[field] ?? []).filter((v) => v != null);
-  if (!values.length) return null;
-
-  const min = Math.min(...values), max = Math.max(...values);
-  const span = max - min || 1;
-  const x = (i) => PAD + (i / Math.max(items.length - 1, 1)) * (W - PAD * 2);
-  const y = (v) => H - PAD - ((v - min) / span) * (H - PAD * 2);
-  const COLORS = ["#2563eb", "#16a34a", "#f59e0b", "#dc2626"];
-
-  return (
-    <svg viewBox={`0 0 ${W} ${H}`} className="w-full">
-      {[min, (min + max) / 2, max].map((v) => (
-        <g key={v}>
-          <line x1={PAD} x2={W - PAD} y1={y(v)} y2={y(v)} stroke="#e2e8f0" />
-          <text x={4} y={y(v) + 4} fontSize="10" fill="#94a3b8">
-            {v.toFixed(2)}{unit}
-          </text>
-        </g>
-      ))}
-      {[0, 1, 2, 3].map((ci) => {
-        const pts = items
-          .map((s, i) => ({ i, v: s[field]?.[ci] }))
-          .filter((p) => p.v != null)
-          .map((p) => `${x(p.i)},${y(p.v)}`)
-          .join(" ");
-        return pts ? (
-          <polyline key={ci} points={pts} fill="none" stroke={COLORS[ci]} strokeWidth="1.5" />
-        ) : null;
-      })}
-    </svg>
   );
 }

@@ -1,6 +1,7 @@
 import { useMemo } from "react";
 import { useRealtimeTelemetry } from "../hooks/useRealtimeTelemetry";
 import { normalizeCells, judgeStatus } from "../hooks/useCellData";
+import TimeSeriesChart from "../components/TimeSeriesChart";
 
 const STATUS_BORDER = {
   normal: "border-green-500",
@@ -12,7 +13,7 @@ const STATUS_BORDER = {
 const fmt = (v, digits = 2) => (v == null ? "--" : v.toFixed(digits));
 
 export default function OverviewPage({ deviceId, runId }) {
-  const { latest, series, connected, stale, backfill, windowSec } = useRealtimeTelemetry({ deviceId, runId });
+  const { latest, series, connected, stale, backfill, windowSec, cellCount } = useRealtimeTelemetry({ deviceId, runId });
 
   // 명세서 1.4 — null 은 0 이 아니라 "--" 로. 품질 나쁘면 주황.
   const cells = useMemo(() => {
@@ -81,55 +82,11 @@ export default function OverviewPage({ deviceId, runId }) {
             {backfill === "loading" ? `최근 ${windowSec / 60}분 불러오는 중…` : "실시간 데이터 대기 중…"}
           </div>
         ) : (
-          <LiveChart series={series} />
+          <TimeSeriesChart
+            items={series} field="cell_voltage_v" unit="V"
+            xMode="relative" windowSec={windowSec} cellCount={cellCount}
+          />
         )}
-      </div>
-    </div>
-  );
-}
-
-// 차트 라이브러리는 팀에서 정한 걸로 교체하세요 (recharts 등).
-// 여기서는 의존성 없이 SVG 로 최소 구현 — 좌표 계산만 담당.
-function LiveChart({ series }) {
-  const W = 900, H = 220, PAD = 36;
-  const values = series.flatMap((s) => s.cell_voltage_v ?? []).filter((v) => v != null);
-  if (!values.length) return null;
-
-  const min = Math.min(...values), max = Math.max(...values);
-  const span = max - min || 1;
-  const x = (i) => PAD + (i / Math.max(series.length - 1, 1)) * (W - PAD * 2);
-  const y = (v) => H - PAD - ((v - min) / span) * (H - PAD * 2);
-
-  const COLORS = ["#2563eb", "#16a34a", "#f59e0b", "#dc2626"];
-
-  return (
-    <div>
-      <svg viewBox={`0 0 ${W} ${H}`} className="w-full">
-        {[min, (min + max) / 2, max].map((v) => (
-          <g key={v}>
-            <line x1={PAD} x2={W - PAD} y1={y(v)} y2={y(v)} stroke="#e2e8f0" />
-            <text x={4} y={y(v) + 4} fontSize="10" fill="#94a3b8">{v.toFixed(2)}V</text>
-          </g>
-        ))}
-        {[0, 1, 2, 3].map((ci) => {
-          // 결측(null) 구간은 선을 끊는다 — 명세서 4.3 주의사항
-          const pts = series
-            .map((s, i) => ({ i, v: s.cell_voltage_v?.[ci] }))
-            .filter((p) => p.v != null)
-            .map((p) => `${x(p.i)},${y(p.v)}`)
-            .join(" ");
-          return pts ? (
-            <polyline key={ci} points={pts} fill="none" stroke={COLORS[ci]} strokeWidth="1.5" />
-          ) : null;
-        })}
-      </svg>
-      <div className="flex gap-4 mt-2 text-xs text-slate-600">
-        {COLORS.map((c, i) => (
-          <span key={i} className="flex items-center gap-1">
-            <span className="inline-block w-3 h-0.5" style={{ background: c }} />
-            Cell {i + 1}
-          </span>
-        ))}
       </div>
     </div>
   );
