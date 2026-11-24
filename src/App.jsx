@@ -1,30 +1,41 @@
-import { useCellData } from "./hooks/useCellData";
+import { useState } from "react";
+import OverviewPage from "./pages/OverviewPage";
+import CellDetailPage from "./pages/CellDetailPage";
 
-function App() {
-  const { cells, stale } = useCellData();
+// react-router 를 쓴다면 Routes 로 바꾸세요. 여기서는 의존성 없이 탭 전환.
+export default function App() {
+  const [tab, setTab] = useState("overview");
+  // 장비·run 선택 UI(명세서 7장 장비 드롭다운 등)가 생기면 setter 를 꺼내 쓴다
+  const [deviceId] = useState("cellguard-001");
+  const [runId] = useState("run-20261118-001");
 
   return (
-    <div className="min-h-screen bg-slate-100 p-6">
-      <h1 className="text-2xl font-bold text-slate-800 mb-4">CellGuard 대시보드</h1>
-      {stale && (
-        <div className="bg-red-100 text-red-700 p-2 rounded mb-4">
-          데이터 수신 중단
-        </div>
+    <div className="min-h-screen bg-slate-100">
+      <nav className="bg-white border-b border-slate-200 px-6 py-3 flex gap-4 items-center">
+        <button
+          onClick={() => setTab("overview")}
+          className={`text-sm px-3 py-1 rounded ${
+            tab === "overview" ? "bg-slate-800 text-white" : "text-slate-600"}`}
+        >
+          개요
+        </button>
+        <button
+          onClick={() => setTab("cells")}
+          className={`text-sm px-3 py-1 rounded ${
+            tab === "cells" ? "bg-slate-800 text-white" : "text-slate-600"}`}
+        >
+          셀 상태
+        </button>
+        <span className="ml-auto text-xs text-slate-400">
+          {deviceId} / {runId}
+        </span>
+      </nav>
+
+      {tab === "overview" ? (
+        <OverviewPage deviceId={deviceId} runId={runId} />
+      ) : (
+        <CellDetailPage deviceId={deviceId} runId={runId} />
       )}
-      <div className="grid grid-cols-4 gap-4">
-        {cells.map((c) => (
-          <div key={c.cellId} className={`p-4 rounded bg-white border-l-4 ${
-            c.status === "abnormal" ? "border-red-500"
-            : c.status === "warning" ? "border-amber-500"
-            : "border-green-500"}`}>
-            <div className="font-semibold">Cell {c.cellId}</div>
-            <div className="text-sm text-slate-600">{c.voltage} V</div>
-            <div className="text-sm text-slate-600">{c.temperature} °C</div>
-          </div>
-        ))}
-      </div>
     </div>
   );
 }
-
-export default App;

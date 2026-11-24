@@ -1,29 +1,77 @@
-import { useState, useEffect, useRef } from "react";
-import { getCurrentCells } from "../api/cells";
+import { useEffect, useRef, useState } from "react";
+import { getTelemetry, getRunSummary, getRun } from "../api/cells";
 
-const USE_MOCK = true; // 백엔드 준비되면 false
+const CELL_COUNT = 4;
+const POLL_MS = 10000;   // 장기 그래프라 2초 폴링은 과하다. 10초 권장
 
-export function useCellData(intervalMs = 2000) {
+/** 명세서 2.1 — 배열(길이 4) + 품질 필드를 셀 단위 객체로 푼다 */
+export function normalizeCells(sample) {
+  const v = sample?.cell_voltage_v ?? [];
+  const t = sample?.cell_temperature_c ?? [];
+  const tq = sample?.temperature_quality ?? [];
+  return Array.from({ length: CELL_COUNT }, (_, i) => ({
+    cellId: i + 1,
+    voltage: v[i] ?? null,          // 명세서 1.4 — 결측은 null, 0 금지
+    temperature: t[i] ?? null,
+    temperatureQuality: tq[i] ?? null,
+    voltageQuality: sample?.voltage_quality ?? null,
+    recordStatus: sample?.record_status ?? null,
+  }));
+}
+
+/** 명세서 1.4 — 품질 필드 기준 상태 판정 (임계값은 팀 확정 필요) */
+export function judgeStatus({ voltage, temperature, voltageQuality, temperatureQuality }) {
+  if (voltage == null || temperature == null) return "unknown";
+  if (voltageQuality !== "VALID" || temperatureQuality === "MISSING") return "warning";
+  if (temperature >= 45) return "abnormal";   // 임계값 확정 필요
+  if (temperature >= 40) return "warning";
+  return "normal";
+}
+
+/**
+ * 셀 상세 창 — DB 기반 장기 조회.
+ * 개요 창은 이 훅을 쓰지 않는다 (useRealtimeTelemetry 사용).
+ * 항상 진짜 API 만 부른다. 목업 여부는 .env 의 VITE_USE_MOCK(MSW)이 결정하며 훅은 모른다.
+ */
+export function useCellData(runId, { pollMs = POLL_MS } = {}) {
   const [cells, setCells] = useState([]);
+  const [summary, setSummary] = useState(null);   // 4.2 GET /runs/{id}/summary
+  const [run, setRun] = useState(null);           // 4.2 GET /runs/{id} — sample_count 등은 여기 있다
   const [stale, setStale] = useState(false);
+  const [loading, setLoading] = useState(true);
   const failCount = useRef(0);
 
   useEffect(() => {
+    if (!runId) return;
+    let cancelled = false;
+
     const tick = async () => {
       try {
-        const res = await getCurrentCells();
-        setCells(res.data.cells ?? res.data);
+        const [telRes, sumRes, runRes] = await Promise.all([
+          getTelemetry(runId, { resolution: "10s", limit: 500 }),
+          getRunSummary(runId),
+          getRun(runId),
+        ]);
+        if (cancelled) return;
+        const items = telRes.data.items ?? [];
+        const last = items[items.length - 1];
+        setCells(normalizeCells(last).map((c) => ({ ...c, status: judgeStatus(c) })));
+        setSummary(sumRes.data);
+        setRun(runRes.data);
         failCount.current = 0;
         setStale(false);
       } catch {
         failCount.current += 1;
-        if (failCount.current >= 3) setStale(true); // NFR-02
+        if (failCount.current >= 3) setStale(true);   // NFR-02
+      } finally {
+        if (!cancelled) setLoading(false);
       }
     };
-    tick();
-    const timer = setInterval(tick, intervalMs);
-    return () => clearInterval(timer);
-  }, [intervalMs]);
 
-  return { cells, stale };
+    tick();
+    const timer = setInterval(tick, pollMs);
+    return () => { cancelled = true; clearInterval(timer); };
+  }, [runId, pollMs]);
+
+  return { cells, summary, run, stale, loading };
 }
