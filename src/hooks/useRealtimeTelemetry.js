@@ -24,6 +24,11 @@ const emptyView = (key, runId) => ({
  * 그래서 "REST 마지막 시각 이후만 WS" 로 자르지 않는다. WS 로 온 샘플은 바로 series 에 쌓고(= 버퍼),
  * REST 응답이 오면 timestamp_utc 를 키로 병합·중복 제거·시각순 정렬한다 (mergeSeries).
  *
+ * 재연결(v0.1 5장): 소켓이 끊겼다가 다시 열리면(onopen) 같은 백필을 한 번 더 불러 끊긴 구간을 채운다.
+ * mergeSeries 가 순서·중복에 안전하므로 병합 방식은 진입 시 백필과 같다.
+ * 첫 연결의 onopen 은 백필하지 않는다(진입 백필이 맡는다). 백필은 한 번에 하나만 돈다:
+ * 진행 중에 재연결이 열리면 새로 요청하지 않고, 끝난 뒤 1회만 다시 부른다(끊긴 구간이 그 응답보다 뒤일 수 있다).
+ *
  * 백필이 실패해도 실시간은 그대로 돈다. 백필 실패는 stale 이 아니다 (backfill: "failed" 로만 알린다).
  * deviceId / runId 가 바뀌면 series·latest·백필 상태를 초기화한다.
  */
@@ -52,6 +57,45 @@ export function useRealtimeTelemetry({ deviceId, runId } = {}) {
     // 늦게 도착한 이전 run 의 응답·메시지가 새 run 의 상태를 건드리지 않게 key 로 막는다
     const update = (fn) => setView((v) => (v.key === key ? fn(v) : v));
 
+    // 백필: 최근 WINDOW_SEC 초를 REST 로 받아 병합한다. 진입 시 1회 + 재연결마다 1회.
+    let backfillInFlight = false;
+    let backfillAgain = false;   // 진행 중에 재연결이 일어났다 → 끝난 뒤 한 번 더
+    let everOpened = false;      // 첫 onopen 과 재연결 onopen 을 구분
+
+    const runBackfill = () => {
+      if (closed || !runId) return;
+      backfillInFlight = true;
+      update((v) => ({ ...v, backfill: "loading" }));
+      const from = new Date(Date.now() - WINDOW_SEC * 1000).toISOString();
+      getTelemetry(runId, { from, resolution: "raw", limit: WINDOW_SEC * 2 })
+        .then((res) => {
+          if (closed) return;
+          const items = res.data?.items ?? [];
+          update((v) => ({
+            ...v,
+            backfill: "done",
+            latest: v.latest ?? items[items.length - 1] ?? null,   // 실시간이 아직이면 카드도 채운다
+            series: mergeSeries(v.series, items, WINDOW_SEC),
+          }));
+        })
+        .catch(() => {
+          if (!closed) update((v) => ({ ...v, backfill: "failed" }));   // stale 로 표시하지 않는다
+        })
+        .finally(() => {
+          backfillInFlight = false;
+          if (backfillAgain) {
+            backfillAgain = false;
+            runBackfill();
+          }
+        });
+    };
+
+    // 재연결 백필: 진행 중이면 중복 요청하지 않고 끝난 뒤로 1회 미룬다
+    const backfillAfterReconnect = () => {
+      if (backfillInFlight) backfillAgain = true;
+      else runBackfill();
+    };
+
     const connect = () => {
       if (closed) return;
       const ws = new WebSocket(wsUrl());
@@ -67,6 +111,9 @@ export function useRealtimeTelemetry({ deviceId, runId } = {}) {
           topics: ["telemetry"],
           filter: { device_id: deviceId, run_id: runId },
         }));
+        // 재연결이면 끊긴 동안의 샘플을 REST 로 채운다 (첫 연결은 진입 백필이 맡는다)
+        if (everOpened) backfillAfterReconnect();
+        everOpened = true;
       };
 
       ws.onmessage = (e) => {
@@ -96,24 +143,8 @@ export function useRealtimeTelemetry({ deviceId, runId } = {}) {
 
     connect();
 
-    // 백필: 소켓과 동시에 최근 WINDOW_SEC 초를 1회 요청한다
-    if (runId) {
-      const from = new Date(Date.now() - WINDOW_SEC * 1000).toISOString();
-      getTelemetry(runId, { from, resolution: "raw", limit: WINDOW_SEC * 2 })
-        .then((res) => {
-          if (closed) return;
-          const items = res.data?.items ?? [];
-          update((v) => ({
-            ...v,
-            backfill: "done",
-            latest: v.latest ?? items[items.length - 1] ?? null,   // 실시간이 아직이면 카드도 채운다
-            series: mergeSeries(v.series, items, WINDOW_SEC),
-          }));
-        })
-        .catch(() => {
-          if (!closed) update((v) => ({ ...v, backfill: "failed" }));   // stale 로 표시하지 않는다
-        });
-    }
+    // 진입 백필: 소켓과 동시에 요청한다
+    runBackfill();
 
     // 수신이 끊긴 것처럼 보일 때(소켓은 살아 있는데 데이터가 없을 때) 표시
     timerRef.current = setInterval(() => {
