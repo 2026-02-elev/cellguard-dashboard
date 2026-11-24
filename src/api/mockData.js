@@ -1,8 +1,9 @@
 // 개발용 목업 데이터 — API 명세서 v0.1 의 필드 이름·형태 그대로 (2.1 / 2.2 / 2.3).
 // MSW 핸들러(src/mocks/handlers/*)만 import 한다. 앱 코드(훅·컴포넌트)는 이 파일을 모른다.
 //
-// 정적 배열이 아니라 "상태를 가진 시뮬레이터"다. 첫 조회 시점 기준 30분 전에 run 이 시작된 것으로
+// 정적 배열이 아니라 "상태를 가진 시뮬레이터"다. 첫 조회 시점 기준 약 24시간 전에 run 이 시작된 것으로
 // 과거 샘플을 만들고, 이후에는 syncToNow() 를 부를 때마다 1초 슬롯씩 실제 시간에 맞춰 이어 붙인다.
+// 24시간치(86,400개)는 첫 조회 때 한 번에 만든다. 측정: Node 기준 약 0.55초, 힙 약 46MB (개발용 1회 비용).
 // REST(과거 조회)와 WS(실시간 푸시)가 같은 mockSamples 를 보므로 두 화면의 값이 서로 맞는다.
 //
 // 값 규칙
@@ -11,6 +12,9 @@
 // - 결측 슬롯: record_status = "MISSING_TELEMETRY", 전압·온도·전류 필드 자체를 넣지 않는다 (0 금지).
 //   무작위 0.4% + 120초마다 1슬롯(t_sim_s % 120 === 75). 53초마다 2초간 셀 2 온도만 null.
 // - 온도 25~28 °C. 셀 3 은 HEAT 고장 주입 구간에서 40 °C 를 넘었다가 내려온다.
+//   HEAT 는 2회: 첫 조회 약 12시간 전, 약 20분 전 (1h·6h·24h 창 모두에 최소 1회 들어간다).
+// - run 시작 시각을 10분(충방전 1주기) 경계에 맞춘다. 그래서 resolution=5m 묶음이 반주기와 정확히 겹쳐
+//   24h 그래프에서 톱니가 평균으로 상쇄되고, 셀 3 의 HEAT 전압 하락만 드러난다.
 // - voltage_quality 는 기본 "VALID". 60초마다 3초씩 VALID 가 아닌 값을 넣어 품질 표시를 검증한다.
 // - 화면에 쓰지 않는 필드(cumulative_tap_voltage_v, nano_adc_*, heater_pwm_command, nano_* 카운터,
 //   transport.*)는 생략했다. 필요해지면 v0.1 이름 그대로 추가한다.
@@ -25,10 +29,12 @@ export const PACK_ID = "pack-01";
 export const RUN_ID = "run-20261118-001";
 export const SCENARIO_ID = "scn-esr-cell3-010";
 
-const HISTORY_S = 1800;        // 첫 조회 시점 기준 run 시작 30분 전
+const HISTORY_S = 24 * 3600;   // 첫 조회 시점 기준 run 시작 24시간 전 (셀 상태 창 24h 창을 채운다)
 const CYCLE_S = 300;           // 방전 300 s ↔ 충전 300 s 반복
-const HEAT_REQUEST_T = 590;    // 셀 3 HEAT 고장 주입 요청 시각 (t_sim_s)
-const HEAT_RELEASE_T = 1200;   // HEAT 해제 시각
+const HEAT_DURATION_S = 610;   // HEAT 요청 → 해제 (기존 590 → 1200 과 같은 길이)
+// 셀 3 HEAT 고장 주입: "첫 조회 몇 초 전에 요청" 으로 정한다. 시작 시각을 맞추면서 생기는 0~10분 여유와 무관하게
+// 화면에서 보이는 위치가 같다. 1800-590 = 1210 은 기존(30분 과거, t=590) 과 같은 상대 위치.
+const HEAT_REQUEST_BEFORE_S = [12 * 3600, 1800 - 590];
 const BAD_VOLTAGE_QUALITY = ["ADC_SATURATED", "TAP_INVERSION", "AREF_INVALID", "OTHER_ERROR"];
 
 /** 2.3 Device */
@@ -65,7 +71,12 @@ export function configureSimulation(next) {
 
 /** 현재 시각까지 1초 슬롯을 채우고 mockSamples 를 돌려준다 */
 export function syncToNow(now = Date.now()) {
-  if (!sim) sim = createSimulator(Math.floor(now / 1000) * 1000 - HISTORY_S * 1000, options);
+  if (!sim) {
+    const periodMs = 2 * CYCLE_S * 1000;
+    const startMs = Math.floor((now - HISTORY_S * 1000) / periodMs) * periodMs;   // 충방전 주기 경계
+    const historyS = Math.floor((Math.floor(now / 1000) * 1000 - startMs) / 1000);
+    sim = createSimulator(startMs, historyS, options);
+  }
   while (sim.nextAtMs() <= now) mockSamples.push(sim.step());
   return mockSamples;
 }
@@ -102,12 +113,16 @@ function mulberry32(seed) {
   };
 }
 
-function createSimulator(startMs, { cell3Degrading }) {
+function createSimulator(startMs, historyS, { cell3Degrading }) {
   const rng = mulberry32(20261118);
   const noise = (amp) => (rng() * 2 - 1) * amp;
   const cellOffsetV = [0.004, -0.003, 0.0, 0.002];
   const temps = [26.2, 26.0, 26.4, 26.1];
-  const degradeFromT = HISTORY_S - 60;   // cell3-degrading: 첫 조회 1분 전부터 열화 시작
+  const degradeFromT = historyS - 60;   // cell3-degrading: 첫 조회 1분 전부터 열화 시작
+  const heats = HEAT_REQUEST_BEFORE_S.map((before) => {
+    const request = historyS - before;
+    return { request, release: request + HEAT_DURATION_S };
+  });
   let t = 0;
   let eventSeq = 100;
   let observable = false;
@@ -129,14 +144,16 @@ function createSimulator(startMs, { cell3Degrading }) {
 
   function step() {
     const atMs = startMs + t * 1000;
-    const heating = t >= HEAT_REQUEST_T + 2 && t < HEAT_RELEASE_T;
+    const heat = heats.find((h) => t >= h.request && t < h.release + 900);   // 진행 중 또는 식는 중인 HEAT
+    const heating = heat != null && t >= heat.request + 2 && t < heat.release;
+    const cooling = heat != null && t >= heat.release;
     const degrading = cell3Degrading && t >= degradeFromT;
 
     // ── 고장 주입 이벤트 (REQUESTED → COMMANDED → APPLIED → OBSERVABLE → RELEASED)
-    if (t === HEAT_REQUEST_T) emit(atMs, "REQUESTED", "HEAT", 3, { heater_pwm: 180 });
-    if (t === HEAT_REQUEST_T + 1) emit(atMs, "COMMANDED", "HEAT", 3);
-    if (t === HEAT_REQUEST_T + 2) emit(atMs, "APPLIED", "HEAT", 3);
-    if (t === HEAT_RELEASE_T) { emit(atMs, "RELEASED", "HEAT", 3); observable = false; }
+    if (heat && t === heat.request) emit(atMs, "REQUESTED", "HEAT", 3, { heater_pwm: 180 });
+    if (heat && t === heat.request + 1) emit(atMs, "COMMANDED", "HEAT", 3);
+    if (heat && t === heat.request + 2) emit(atMs, "APPLIED", "HEAT", 3);
+    if (heat && t === heat.release) { emit(atMs, "RELEASED", "HEAT", 3); observable = false; }
     if (cell3Degrading && t === degradeFromT) emit(atMs, "APPLIED", "ESR", 3);
 
     // ── 온도: 목표값을 1차 지연으로 따라간다 (상태를 가진 값)
@@ -144,7 +161,7 @@ function createSimulator(startMs, { cell3Degrading }) {
       let target = 26.4 + 1.0 * Math.sin((2 * Math.PI * t) / 1500 + i);   // 25.4~27.4
       let rate = 0.02;
       if (i === 2 && heating) { target = 43.5; rate = 0.006; }
-      if (i === 2 && !heating && t >= HEAT_RELEASE_T && t < HEAT_RELEASE_T + 900) rate = 0.006;
+      if (i === 2 && cooling) rate = 0.006;
       if (i === 2 && degrading) target = Math.min(27 + 0.2 * (t - degradeFromT), 55);
       temps[i] += (target - temps[i]) * rate + noise(0.03);
     }

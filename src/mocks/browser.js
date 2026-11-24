@@ -4,10 +4,11 @@ import { setupWorker } from "msw/browser";
 import { configureSimulation } from "../api/mockData";
 import { restHandlers } from "./handlers/rest";
 import { wsHandlers } from "./handlers/ws";
+import { authHandlers } from "./handlers/auth";
 import { scenario, scenarioName } from "./scenarios";
 
 // 시뮬레이터는 첫 syncToNow() 호출(첫 요청·첫 WS tick) 때 만들어진다. 그 전에 옵션을 정한다.
 configureSimulation(scenario.simulation);
 console.info(`[mock] scenario: ${scenarioName}  (바꾸려면 ?mock_scenario=<name>)`);
 
-export const worker = setupWorker(...restHandlers, ...wsHandlers);
+export const worker = setupWorker(...authHandlers, ...restHandlers, ...wsHandlers);

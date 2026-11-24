@@ -98,7 +98,8 @@ const tsMs = (s) => Date.parse(s.timestamp_utc);
 /** last_seen_at = 마지막 수신 샘플의 received_at (1초마다 갱신되므로 사실상 현재 시각) */
 function lastSeen() {
   const samples = syncToNow();
-  const at = [...samples].reverse().find((s) => s.received_at)?.received_at ?? null;
+  let at = null;   // 24시간치(86,400개)를 매번 복사하지 않게 뒤에서부터 찾는다
+  for (let i = samples.length - 1; i >= 0 && at == null; i -= 1) at = samples[i].received_at ?? null;
   const secondsSince = at ? (Date.now() - Date.parse(at)) / 1000 : null;
   return { at, secondsSince, online: secondsSince != null && secondsSince <= ONLINE_THRESHOLD_S };
 }
@@ -128,20 +129,35 @@ function runDetail() {
   };
 }
 
-function stats(values) {
-  if (!values.length) return { min: null, max: null, avg: null };
-  let min = Infinity, max = -Infinity, sum = 0;
-  for (const v of values) { if (v < min) min = v; if (v > max) max = v; sum += v; }
-  return { min, max, avg: sum / values.length };
-}
-
 /** 4.2 summary — v0.1 응답 형식 그대로 (sample_count 등은 4.2 GET /runs/{id} 쪽 필드) */
 function runSummary() {
+  // 24시간치(86,400개)를 10초마다 훑으므로 중간 배열을 만들지 않고 한 번에 누적한다
   const samples = syncToNow();
-  const ok = samples.filter(isOk);
+  const acc = () => ({ min: Infinity, max: -Infinity, sum: 0, n: 0 });
+  const add = (a, x) => {
+    if (x == null) return;
+    if (x < a.min) a.min = x;
+    if (x > a.max) a.max = x;
+    a.sum += x; a.n += 1;
+  };
+  const done = (a) => (a.n ? { min: a.min, max: a.max, avg: a.sum / a.n } : { min: null, max: null, avg: null });
+  const volt = [0, 1, 2, 3].map(acc), temp = [0, 1, 2, 3].map(acc), cur = acc();
+  let okCount = 0, voltageInvalid = 0, currentUnavailable = 0, tempSaturated = 0;
+  for (const s of samples) {
+    if (!isOk(s)) continue;
+    okCount += 1;
+    for (let i = 0; i < 4; i += 1) {
+      add(volt[i], s.cell_voltage_v?.[i]);
+      add(temp[i], s.cell_temperature_c?.[i]);
+    }
+    add(cur, s.pack_current_a);
+    if (s.voltage_quality !== "VALID") voltageInvalid += 1;
+    if (s.current_quality === "INA219_UNAVAILABLE") currentUnavailable += 1;
+    if (s.temperature_quality?.includes("SATURATED")) tempSaturated += 1;
+  }
   const cell_summary = [0, 1, 2, 3].map((i) => {
-    const v = stats(ok.map((s) => s.cell_voltage_v?.[i]).filter((x) => x != null));
-    const t = stats(ok.map((s) => s.cell_temperature_c?.[i]).filter((x) => x != null));
+    const v = done(volt[i]);
+    const t = done(temp[i]);
     return {
       cell_id: i + 1,
       voltage_min_v: round(v.min, 3), voltage_max_v: round(v.max, 3), voltage_avg_v: round(v.avg, 3),
@@ -150,21 +166,36 @@ function runSummary() {
       anomaly_score_max: null,   // 4.2 주의: AI 판정 저장소 확정 전까지 null
     };
   });
-  const current = stats(ok.map((s) => s.pack_current_a).filter((x) => x != null));
+  const current = done(cur);
   return {
     run_id: RUN_ID,
     duration_s: samples.length ? (tsMs(samples[samples.length - 1]) - tsMs(samples[0])) / 1000 : 0,
     cell_summary,
     pack_current: { min_a: round(current.min, 3), max_a: round(current.max, 3), avg_a: round(current.avg, 3) },
     data_quality: {
-      missing_telemetry_slots: samples.length - ok.length,
-      voltage_invalid_samples: ok.filter((s) => s.voltage_quality !== "VALID").length,
-      current_unavailable_samples: ok.filter((s) => s.current_quality === "INA219_UNAVAILABLE").length,
+      missing_telemetry_slots: samples.length - okCount,
+      voltage_invalid_samples: voltageInvalid,
+      current_unavailable_samples: currentUnavailable,
       // [v0.1 미정의 — 팀 확인 필요] temperature_quality enum 이 없어 "SATURATED" 를 가정했다.
       // 시뮬레이터는 VALID / MISSING 만 만들므로 항상 0.
-      temperature_saturated_samples: ok.filter((s) => s.temperature_quality?.includes("SATURATED")).length,
+      temperature_saturated_samples: tempSaturated,
     },
   };
+}
+
+/** 시각순 samples 에서 [from, to] 구간을 이분 탐색으로 자른다 (24시간치 전체 filter 를 피한다) */
+function sliceByTime(samples, from, to) {
+  const lowerBound = (ms) => {
+    let lo = 0, hi = samples.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (tsMs(samples[mid]) < ms) lo = mid + 1; else hi = mid;
+    }
+    return lo;
+  };
+  const start = from == null ? 0 : lowerBound(from);
+  const end = to == null ? samples.length : lowerBound(to + 1);
+  return samples.slice(start, end);
 }
 
 const AGG_FN = {
@@ -245,10 +276,7 @@ function telemetry(q) {
   const cell = parseInt10(q, "cell", { def: undefined, min: 1, max: 4 });
   const fields = csv(q, "fields");
 
-  const inRange = syncToNow().filter((s) => {
-    const t = tsMs(s);
-    return (from == null || t >= from) && (to == null || t <= to);
-  });
+  const inRange = sliceByTime(syncToNow(), from, to);
 
   let items;
   if (resolution === "raw") {

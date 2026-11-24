@@ -48,7 +48,9 @@ export function useCellData(runId, { pollMs = POLL_MS } = {}) {
     const tick = async () => {
       try {
         const [telRes, sumRes, runRes] = await Promise.all([
-          getTelemetry(runId, { resolution: "10s", limit: 500 }),
+          // 카드에는 마지막 항목만 쓴다. from 없이 limit 만 주면 가장 오래된 쪽부터 오므로
+          // (과거가 길면 수 시간 전 값이 "최신"으로 보인다) 최근 1분으로 좁힌다.
+          getTelemetry(runId, { from: new Date(Date.now() - 60e3).toISOString(), resolution: "10s", limit: 500 }),
           getRunSummary(runId),
           getRun(runId),
         ]);

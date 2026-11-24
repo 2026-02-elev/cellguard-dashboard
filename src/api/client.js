@@ -1,13 +1,14 @@
 import axios from "axios";
+import { clearSession, getToken } from "../auth/session";
 
 const api = axios.create({
   baseURL: import.meta.env.VITE_API_BASE_URL,
   timeout: 8000,
 });
 
-// 명세서 1.4 — 토큰은 로그인(JWT) 결과를 메모리/스토리지에서 읽어 붙인다
+// 명세서 1.4 — 로그인 토큰(JWT)을 Bearer 로 붙인다. 토큰은 auth/session.js 가 관리한다 (localStorage.cg_token)
 api.interceptors.request.use((config) => {
-  const token = localStorage.getItem("cg_token");
+  const token = getToken();
   if (token) config.headers.Authorization = `Bearer ${token}`;
   return config;
 });
@@ -21,6 +22,10 @@ api.interceptors.response.use(
     wrapped.status = err.response?.status;
     wrapped.code = body?.error?.code ?? "NETWORK_ERROR";
     wrapped.detail = body?.error?.detail;
+    // 401(토큰 없음·만료·서명 불일치) → 토큰을 지운다 → App 이 로그인 화면으로 바꾼다.
+    // 목업은 /auth/me 외에는 토큰을 검사하지 않으므로 실제 Gateway 에서 주로 타는 경로다.
+    // 로그인 요청 자체의 401(비밀번호 틀림)은 세션이 없으니 지울 것도 없고, 오류는 그대로 화면에 전달된다.
+    if (wrapped.status === 401) clearSession();
     return Promise.reject(wrapped);
   }
 );

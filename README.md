@@ -9,22 +9,25 @@ MSW 목업 위에서 개발하고 있다. 화면 코드는 진짜 API 만 부르
 
 | 화면 | 하는 일 |
 |---|---|
-| **개요** | 진입 시 REST(`/runs/{id}/telemetry`)로 최근 5분을 1회 채우고(백필), 이후 WebSocket(`/api/v1/ws`)으로 1초마다 이어 붙여 셀 4개의 전압·온도·품질 카드와 실시간 전압 그래프를 그린다. 수신이 5초 끊기면 "데이터 수신 중단" 배너, 소켓이 끊기면 지수 백오프로 재연결한다. |
-| **셀 상태** | REST 로 run 요약(`/runs/{id}/summary`)·run 상세(`/runs/{id}`)·시계열(`/runs/{id}/telemetry`)을 10초마다 받아 요약 카드 4개, 셀별 상태 배지, 기간별 전압 추이 그래프를 그린다. |
+| **로그인** | 관리자 로그인. 토큰이 없으면 이 화면만 보이고, 개요·셀 상태는 렌더되지 않는다(소켓·폴링도 시작 안 함). 로그아웃·만료(`expires_at`)·토큰 삭제·API 401 이면 이 화면으로 돌아온다. |
+| **개요** | 진입 시 REST(`/runs/{id}/telemetry`)로 최근 5분을 채우고(백필), 이후 WebSocket(`/api/v1/ws`)으로 1초마다 이어 붙여 셀 4개의 전압·온도·품질 카드와 실시간 전압 그래프(x축 `-5분 … 지금`)를 그린다. 수신이 5초 끊기면 "데이터 수신 중단" 배너, 소켓이 끊기면 지수 백오프로 재연결하고 재연결 시 백필을 다시 불러 끊긴 구간을 채운다. |
+| **셀 상태** | REST 로 run 요약(`/runs/{id}/summary`)·run 상세(`/runs/{id}`)·최근 시계열을 10초마다 받아 요약 카드 4개, 셀별 상태 배지를 그린다. 전압 추이 그래프는 기간별로 따로 받는다(10m=`1s`, 1h=`10s`, 6h=`1m`, 24h=`5m`, x축은 KST 시각). |
 
 ### 파일 역할
 
 | 파일 | 역할 |
 |---|---|
 | `src/main.jsx` | 개발 모드 + `VITE_USE_MOCK=true` 일 때만 MSW 워커를 켠 뒤 렌더한다 |
-| `src/App.jsx` | 탭 전환(개요 / 셀 상태). `deviceId`·`runId` 는 아직 고정값 |
-| `src/pages/OverviewPage.jsx` · `CellDetailPage.jsx` | 두 화면 |
+| `src/App.jsx` | 세션이 없으면 로그인 화면, 있으면 탭 전환(개요 / 셀 상태) + 계정명·로그아웃. `deviceId`·`runId` 는 아직 고정값 |
+| `src/pages/LoginPage.jsx` · `OverviewPage.jsx` · `CellDetailPage.jsx` | 세 화면 |
+| `src/auth/session.js` · `useSession.js` | 토큰 저장소(메모리 + `localStorage.cg_token` / `cg_token_expires_at`). 1초마다 만료·삭제 확인 |
+| `src/components/TimeSeriesChart.jsx` · `chartScale.js` | 두 화면 공용 시계열 차트. x축(상대/KST 절대)·y축 눈금·결측 구간 끊기는 `chartScale.js` 한 곳에 있다 |
 | `src/hooks/useRealtimeTelemetry.js` | 개요 창 WS 구독·재연결·수신 중단 판정, 진입 시 REST 백필 |
 | `src/hooks/mergeSeries.js` | 백필(REST)과 실시간(WS)을 `timestamp_utc` 키로 병합·중복 제거·시각순 정렬·5분 초과분 제거 |
 | `src/hooks/useCellData.js` | 셀 상태 창 REST 폴링, 명세 2.1 배열 → 셀 객체 변환(`normalizeCells`), 상태 판정(`judgeStatus`) |
-| `src/api/client.js` · `cells.js` · `wsUrl.js` | axios 클라이언트(6장 오류 형식 처리), v0.1 REST 경로 함수, WS 주소 |
-| `src/api/mockData.js` | 목업 데이터. v0.1 필드 이름 그대로인 **상태 있는 시뮬레이터**(30분 과거 + 실시간 1초씩) |
-| `src/mocks/handlers/rest.js` · `ws.js` | v0.1 4장·5장 핸들러. 집계·필터·오류 응답을 실제 서버처럼 계산 |
+| `src/api/client.js` · `cells.js` · `auth.js` · `wsUrl.js` | axios 클라이언트(6장 오류 형식 처리, 토큰 첨부, 401 이면 세션 삭제), v0.1 REST 경로 함수, 인증 경로(제안), WS 주소 |
+| `src/api/mockData.js` | 목업 데이터. v0.1 필드 이름 그대로인 **상태 있는 시뮬레이터**(24시간 과거 + 실시간 1초씩) |
+| `src/mocks/handlers/rest.js` · `ws.js` · `auth.js` | v0.1 4장·5장 핸들러 + 인증 제안 경로. 집계·필터·오류 응답을 실제 서버처럼 계산 |
 | `src/mocks/scenarios.js` · `browser.js` | 목업 시나리오 스위치, 워커 구성 |
 | `public/mockServiceWorker.js` | `msw init` 생성 파일. 빌드 결과에서는 `vite.config.js` 플러그인이 제거 |
 
@@ -41,7 +44,18 @@ MSW 목업 위에서 개발하고 있다. 화면 코드는 진짜 API 만 부르
    - 그래서 브라우저의 `/api/runs/…` 가 Gateway 에는 `/runs/…` 로 도착한다. v0.1 경로는 `/api/v1/runs/…` 라서 맞지 않는다.
    - WS 도 `VITE_WS_URL` 이 없어서 `/api` + `/ws` = `/api/ws` 로 추론되고, Gateway 에는 `/ws` 로 도착한다(v0.1 은 `/api/v1/ws`).
    - 맞추는 방법 예: 빌드 시 `VITE_API_BASE_URL=/api/v1` 로 두고 nginx 에서 `rewrite` 를 빼서 경로를 그대로 넘긴다. Gateway 담당자와 함께 정한다.
-5. **인증.** v0.1 1.4 는 개발 환경에서 헤더 생략을 허용하고 운영에서 JWT 필수다. `client.js` 는 `localStorage.cg_token` 이 있으면 붙이지만 로그인 화면은 없다.
+5. **인증.** v0.1 1.4 는 개발 환경에서 헤더 생략을 허용하고 운영에서 JWT 필수다. 대시보드에는 로그인 화면이 있고 토큰을 Bearer 로 붙인다.
+   지금 인증은 **목업이 흉내만 낸다.** Gateway 쪽에서 아래가 필요하다.
+   - **`POST /api/v1/auth/login` · `POST /auth/logout` · `GET /auth/me` 구현.** v0.1 에 없는 경로라 먼저 팀과 경로·응답 형식을 합의한다(아래 표 #15).
+     대시보드가 기대하는 형식: 로그인 `{ username, password }` → `{ token, expires_at }`, me → `{ username, role }`, 실패는 6장 형식 `401 UNAUTHORIZED`.
+   - **계정과 비밀번호 해시.** 계정은 1~2개라 DB 테이블 없이 Gateway 설정 파일·환경변수에 둔다(아키텍처 명세서 6.1 "선택 기능"). 비밀번호는 평문 금지,
+     **Argon2id(권장) 또는 bcrypt 해시**만 저장하고 로그인 시 해시로 비교한다. 목업(`src/mocks/handlers/auth.js`)은 `.env.development` 의
+     `VITE_MOCK_ADMIN_ID` / `VITE_MOCK_ADMIN_PW` 와 **평문 비교**하는데, 목업 전용이다.
+   - **JWT 발급·검증은 Gateway 책임.** 서명 키는 Gateway 의 비밀 설정에만 둔다. **프론트(번들·`.env`의 `VITE_*`)에 서명 키를 두면 안 된다** — `VITE_*` 값은 브라우저로 그대로 나간다.
+     목업 토큰은 서명 없는 가짜(`alg: "none"`)다. 프론트는 토큰을 해석하지 않고 `expires_at` 만 본다.
+   - **모든 API 에서 토큰 검증 후 401.** 목업은 `/auth/me` 외에는 토큰을 검사하지 않아서 로그인 없이도 응답한다(정상). 실제 Gateway 는 토큰 없음·만료·서명 불일치에
+     `401 UNAUTHORIZED` 를 돌려줘야 하고, 그러면 `client.js` 인터셉터가 토큰을 지워 로그인 화면으로 보낸다.
+   - **WebSocket 인증.** v0.1 5장 "Authorization 헤더 또는 `?token=` 쿼리 (결정 필요)". 브라우저 WebSocket 은 헤더를 못 붙이므로 쿼리 방식이면 `wsUrl.js` 에 토큰을 붙여야 한다. 지금은 붙이지 않는다(아래 표 #17).
 6. **장비·run 선택.** `App.jsx` 의 `cellguard-001` / `run-20261118-001` 은 목업 값이다. 실제 Gateway 에서는
    `GET /devices`, `GET /devices/{id}/runs` 로 고르는 UI 가 필요하다.
 7. **아래 "팀 확인 필요" 표의 값이 확정되면** 그에 맞춰 핸들러와 화면(특히 `judgeStatus` 의 품질 판정)을 고친다.
@@ -58,8 +72,7 @@ MSW 목업 위에서 개발하고 있다. 화면 코드는 진짜 API 만 부르
   - 4.7 모델 레지스트리·OTA 전체, `/packs/{id}/calibration`
   - 4.8 내보내기 (`/exports/*`), `/artifacts`
   - WS 서버 → 클라이언트 중 `ai_prediction`, `ai_result`, `device_status`, `ota_status` (`telemetry`, `event`, `pong`, `error` 만 구현)
-- **재연결 후 구간 채우기:** v0.1 5장은 "끊긴 구간은 REST 로 다시 받아 채움" 이라고 한다. 지금은 진입 시 1회만 백필하고,
-  재연결 뒤에는 다시 받지 않는다. 병합 함수가 순서·중복에 안전하므로 재연결 `onopen` 에서 같은 백필을 한 번 더 부르면 된다.
+- **인증의 남은 부분:** WS 연결에 토큰 붙이기(#17 결정 후), 역할(`role`)별 화면 제한(지금은 로그인하면 전부 보임).
 
 ---
 
@@ -85,6 +98,9 @@ Gateway 담당자에게 핸들러를 넘길 때 이 표를 같이 주고 확인�
 | 12 | REST 와 WS 의 `timestamp_utc` 가 같은 값인가 | 같다고 가정하고 개요 그래프 병합·중복 제거 키로 쓴다(ms 단위로 비교해 `.000Z` 표기 차이는 흡수) | `src/hooks/mergeSeries.js` | 4.3 은 `timestamp_utc` 가 InfluxDB 포인트 시각, 5.2 는 "저장된 샘플과 동일 형식" 이라고만 해서, 두 경로가 같은 시각 값을 준다는 보장이 명시돼 있지 않다 | 둘 다 엣지 샘플 시각(`sample_at`)을 그대로 쓰도록 명시. 다르면 같은 샘플이 그래프에 두 번 그려진다 |
 | 13 | InfluxDB 반영 지연 | 지연 길이와 무관하게 동작하도록 만들었다. WS 로 받은 샘플을 바로 쌓고, REST 가 늦게 와도 병합한다 | `src/hooks/useRealtimeTelemetry.js` | 3.2 가 PostgreSQL 저장 → InfluxDB 쓰기(`influx_synced_at`) → WS 푸시 순서만 정하고 InfluxDB 반영 지연의 상한을 정하지 않았다 | 보통 지연과 최대 지연(초)을 알려 달라. 지연이 5분을 넘으면 백필 구간이 비어 보이므로 그때는 백필 소스를 PostgreSQL 로 바꾸는 논의가 필요 |
 | 14 | 개요 창이 볼 run 을 찾는 방법 | 아직 고정값(`App.jsx`). 제안만 있음 | `src/App.jsx` | 장비당 OPEN run 이 하나뿐인지, run 이 없을 때 어떻게 생기는지(8장 #7 "run 자동 생성 주체" [확정 필요])가 정해지지 않았다 | `GET /devices/{id}/runs?status=OPEN&limit=1` 의 첫 항목. OPEN run 이 없으면 "진행 중인 실험 없음" 표시. 장비당 OPEN run 은 하나라는 규칙을 명시 |
+| 15 | 로그인 경로·응답 형식 | `POST /api/v1/auth/login` `{ username, password }` → `{ token, expires_at }`, `POST /auth/logout` → 204, `GET /auth/me` → `{ username, role }`. 토큰 유효 8시간(목업) | `src/mocks/handlers/auth.js`, `src/api/auth.js` | v0.1 4장에 인증 경로가 없다(문서 상태 줄: 관리자 인증 엔드포인트는 「제안」 예정). 8장 #2 "JWT 는 후속" | 목업 형식 그대로. `expires_at` 은 꼭 넣어 달라(프론트가 만료를 판단하는 유일한 값). `role` enum(`admin` / 조회 전용 등)도 정한다 |
+| 16 | 관리자 계정 저장 방식·JWT 서명 키 관리 | 계정은 설정 파일·환경변수(DB 테이블 없음), 비밀번호는 해시. 서명 키는 Gateway 비밀 설정 | (Gateway) | 8장 #6 은 `admins` 테이블(id, pw_hash, role)을 제안하는데, 이번 방침(계정 1~2개 → DB 없이 설정)과 다르다. 서명 키 관리 주체·교체 절차가 없다 | 설정 파일 + Argon2id 해시. 서명 키 생성·보관·교체는 Gateway 담당이 맡고 프론트에는 절대 두지 않는다. 8장 #6 을 이 방식으로 갱신할지 확인 |
+| 17 | 인증 실패 시 클라이언트 동작 | REST 401 → 토큰 삭제 + 로그인 화면. WS 는 토큰을 보내지 않고, 인증 실패를 구분하지 않아 계속 재연결한다(로그인 화면으로 가면 소켓은 닫힘) | `src/api/client.js`, `src/hooks/useRealtimeTelemetry.js` | 5장이 WS 인증 방식(헤더 / `?token=`)을 "결정 필요" 로 두었고, 인증 실패 close code 가 없다(#11 과 연결) | WS 는 `?token=<단기 토큰>`(8장 #9 제안). 인증 실패는 전용 close code(예: `1008` 또는 `4401`)로 닫고, 클라이언트는 그 코드면 재연결을 멈추고 로그아웃한다 |
 
 **#7 예시 — `GET /runs/{id}/telemetry?cell=3&resolution=1m`** (목업 구현 형태, 명세 보강 후보)
 
@@ -134,6 +150,9 @@ API Gateway 가 나오기 전까지 [MSW](https://mswjs.io) 3.x 로 REST 와 Web
   `public/mockServiceWorker.js` 는 `vite.config.js` 의 `excludeMswWorker` 플러그인이 빌드 결과(`dist/`)에서 지운다.
 - **WS 핸들러 주소는 정확히 지정한다.** 와일드카드로 넓게 잡으면 Vite HMR 소켓까지 잡힐 수 있다.
 - **훅과 컴포넌트는 목업의 존재를 모른다.** 항상 진짜 API 를 부르고 MSW 가 가로챈다.
+- **목업 로그인 계정:** `.env.development` 의 `VITE_MOCK_ADMIN_ID` / `VITE_MOCK_ADMIN_PW` (기본 `admin` / `cellguard-dev`). 목업 전용 평문 비교이고, 프로덕션 빌드에는 들어가지 않는다.
+  목업 토큰은 서명 없는 가짜이며, 다른 목업 API 는 토큰을 검사하지 않는다.
+- **과거 데이터 24시간:** 첫 요청 때 86,400개 샘플을 한 번에 만든다(측정: 약 0.5~0.9초, 힙 약 46MB, 1회). HEAT 고장 주입은 첫 조회 약 12시간 전과 약 20분 전 2회.
 
 ### 목업 시나리오
 
@@ -141,7 +160,7 @@ URL 에 `?mock_scenario=<이름>` 을 붙이고 새로고침한다 (또는 `.env
 
 | 이름 | 동작 |
 |---|---|
-| `normal` (기본) | 1초마다 텔레메트리. 과거 데이터에 셀 3 HEAT 주입 구간(40 °C 초과) 포함 |
+| `normal` (기본) | 1초마다 텔레메트리. 과거 24시간에 셀 3 HEAT 주입 구간(40 °C 초과) 2회 포함 |
 | `stop-after-10s` | 10개 보낸 뒤 소켓은 연 채 침묵 → 약 5초 뒤 "데이터 수신 중단" 배너 |
 | `drop-connection` | 5초 뒤 서버가 끊고 20초간 재접속 거부 → 재연결 지수 백오프(1→2→4→8→15초) |
 | `cell3-degrading` | 셀 3 ESR 열화. 온도가 계속 올라 경고(40 °C) → 이상(45 °C) → 50 °C 에서 TRIPPED |

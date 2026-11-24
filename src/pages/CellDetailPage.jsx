@@ -4,6 +4,10 @@ import { getTelemetry } from "../api/cells";
 import TimeSeriesChart from "../components/TimeSeriesChart";
 
 const RANGE_MS = { "10m": 6e5, "1h": 36e5, "6h": 216e5, "24h": 864e5 };
+// 기간마다 점이 300~600개가 되게 고른다. 24h 를 1m(1,440점)로 보면 5분 충방전 톱니 288회가 빽빽한 띠가 된다.
+// 5m 묶음 평균은 반주기를 통째로 평균내 톱니가 상쇄되고, 추세(셀 3 HEAT 하락 등)만 남는다.
+const RANGE_RESOLUTION = { "10m": "1s", "1h": "10s", "6h": "1m", "24h": "5m" };
+const BUCKET_MS = { "1s": 1e3, "10s": 1e4, "1m": 6e4, "5m": 3e5 };
 
 const STATUS_LABEL = {
   normal: { text: "정상", cls: "bg-green-100 text-green-700" },
@@ -26,7 +30,15 @@ export default function CellDetailPage({ runId }) {
     let cancelled = false;
     const to = Date.now();
     const from = to - RANGE_MS[range];
-    getTelemetry(runId, { from: new Date(from).toISOString(), resolution: range === "10m" ? "1s" : "1m", limit: 2000 })
+    // 요청 구간은 묶음 경계에 맞춘다. 양 끝의 덜 찬 묶음(진행 중인 마지막 5분 등)은 평균이 크게 튀어
+    // 끝에 가짜 급락·급등이 그려진다. x축은 선택한 기간(from~to) 그대로 둔다.
+    const bucket = BUCKET_MS[RANGE_RESOLUTION[range]];
+    const qFrom = Math.ceil(from / bucket) * bucket;
+    const qTo = Math.floor(to / bucket) * bucket - 1;
+    getTelemetry(runId, {
+      from: new Date(qFrom).toISOString(), to: new Date(qTo).toISOString(),
+      resolution: RANGE_RESOLUTION[range], limit: 2000,
+    })
       .then((r) => { if (!cancelled) setHistory({ items: r.data.items ?? [], from, to }); })
       .catch(() => { if (!cancelled) setHistory({ items: [], from, to }); });
     return () => { cancelled = true; };
