@@ -19,6 +19,10 @@ export const SCENARIOS = {
   /** 셀 3 ESR 열화: 온도가 계속 올라 40 °C(경고) → 45 °C(이상) → 50 °C 에서 TRIPPED */
   "cell3-degrading": { simulation: { cell3Degrading: true } },
 
+  /** 데모용: 열화가 이미 진행된 상태(첫 조회 때 셀 3 약 48 °C)에서 시작 → 약 15초 뒤 50 °C 에서 TRIPPED.
+   *  열화 시작을 첫 조회 155초 전으로 당긴다. TRIPPED 는 첫 조회 직후라 셀 상태 창 1h·10m 그래프 오른쪽 끝에 들어간다 */
+  "cell3-degrading-fast": { simulation: { cell3Degrading: true, cell3DegradeLeadS: 155 } },
+
   /** GET /runs/{id}/telemetry 를 3초 늦게 응답 → 개요 창 백필보다 WS 가 먼저 흐르는 상황 (?__delay=3000 과 같은 효과) */
   "slow-backfill": { simulation: {}, rest: { telemetryDelayMs: 3000 } },
 

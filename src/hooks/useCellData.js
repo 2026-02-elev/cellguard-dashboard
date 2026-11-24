@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
-import { getTelemetry, getRunSummary, getRun } from "../api/cells";
+import { getTelemetry, getRunSummary, getRun, getLatestTelemetry } from "../api/cells";
+import { judgeCells, tripInfo } from "./cellStatus";
 
 const CELL_COUNT = 4;
 const POLL_MS = 10000;   // 장기 그래프라 2초 폴링은 과하다. 10초 권장
@@ -19,15 +20,6 @@ export function normalizeCells(sample) {
   }));
 }
 
-/** 명세서 1.4 — 품질 필드 기준 상태 판정 (임계값은 팀 확정 필요) */
-export function judgeStatus({ voltage, temperature, voltageQuality, temperatureQuality }) {
-  if (voltage == null || temperature == null) return "unknown";
-  if (voltageQuality !== "VALID" || temperatureQuality === "MISSING") return "warning";
-  if (temperature >= 45) return "abnormal";   // 임계값 확정 필요
-  if (temperature >= 40) return "warning";
-  return "normal";
-}
-
 /**
  * 셀 상세 창 — DB 기반 장기 조회.
  * 개요 창은 이 훅을 쓰지 않는다 (useRealtimeTelemetry 사용).
@@ -37,27 +29,42 @@ export function useCellData(runId, { pollMs = POLL_MS } = {}) {
   const [cells, setCells] = useState([]);
   const [summary, setSummary] = useState(null);   // 4.2 GET /runs/{id}/summary
   const [run, setRun] = useState(null);           // 4.2 GET /runs/{id} — sample_count 등은 여기 있다
+  const [trip, setTrip] = useState(null);         // tripInfo() — TRIPPED 배너
   const [stale, setStale] = useState(false);
   const [loading, setLoading] = useState(true);
   const failCount = useRef(0);
+  const tripRef = useRef(null);                   // 마지막으로 확인된 TRIPPED 상태 (결측 슬롯일 때 유지)
 
   useEffect(() => {
     if (!runId) return;
     let cancelled = false;
+    tripRef.current = null;
 
     const tick = async () => {
       try {
-        const [telRes, sumRes, runRes] = await Promise.all([
+        const [telRes, sumRes, runRes, latestRes] = await Promise.all([
           // 카드에는 마지막 항목만 쓴다. from 없이 limit 만 주면 가장 오래된 쪽부터 오므로
           // (과거가 길면 수 시간 전 값이 "최신"으로 보인다) 최근 1분으로 좁힌다.
-          getTelemetry(runId, { from: new Date(Date.now() - 60e3).toISOString(), resolution: "10s", limit: 500 }),
+          // to 는 마지막으로 "완결된" 10초 묶음까지. 진행 중인 묶음은 샘플 2~3개뿐이라
+          // 품질 불량 3초가 다수가 되어 모든 셀이 "경고"로 뜨는 오탐이 생긴다.
+          getTelemetry(runId, {
+            from: new Date(Date.now() - 60e3).toISOString(),
+            to: new Date(Math.floor(Date.now() / 1e4) * 1e4 - 1).toISOString(),
+            resolution: "10s", limit: 500,
+          }),
           getRunSummary(runId),
           getRun(runId),
+          // 10s 묶음에는 controller_state·trip_reason 이 없다 → TRIPPED 는 최신 raw 샘플로 본다 (4.3)
+          getLatestTelemetry(runId),
         ]);
         if (cancelled) return;
         const items = telRes.data.items ?? [];
         const last = items[items.length - 1];
-        setCells(normalizeCells(last).map((c) => ({ ...c, status: judgeStatus(c) })));
+        // 최신 샘플이 결측 슬롯이면 상태를 알 수 없으므로 이전 TRIPPED 판단을 유지한다
+        const latest = latestRes.data;
+        if (latest?.record_status === "OK") tripRef.current = tripInfo(latest);
+        setTrip(tripRef.current);
+        setCells(judgeCells(normalizeCells(last), { trip: tripRef.current }));
         setSummary(sumRes.data);
         setRun(runRes.data);
         failCount.current = 0;
@@ -75,5 +82,5 @@ export function useCellData(runId, { pollMs = POLL_MS } = {}) {
     return () => { cancelled = true; clearInterval(timer); };
   }, [runId, pollMs]);
 
-  return { cells, summary, run, stale, loading };
+  return { cells, summary, run, trip, stale, loading };
 }

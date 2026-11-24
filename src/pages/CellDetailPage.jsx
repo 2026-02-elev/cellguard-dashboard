@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { useCellData } from "../hooks/useCellData";
 import { getTelemetry } from "../api/cells";
 import TimeSeriesChart from "../components/TimeSeriesChart";
+import { qualityText, tripText } from "../hooks/cellStatus";
 
 const RANGE_MS = { "10m": 6e5, "1h": 36e5, "6h": 216e5, "24h": 864e5 };
 // 기간마다 점이 300~600개가 되게 고른다. 24h 를 1m(1,440점)로 보면 5분 충방전 톱니 288회가 빽빽한 띠가 된다.
@@ -19,7 +20,7 @@ const STATUS_LABEL = {
 const fmt = (v, d = 2) => (v == null ? "--" : v.toFixed(d));
 
 export default function CellDetailPage({ runId }) {
-  const { cells, summary, run, stale, loading } = useCellData(runId);
+  const { cells, summary, run, trip, stale, loading } = useCellData(runId);
   const [range, setRange] = useState("1h");   // 10m / 1h / 6h / 24h
   // 요청한 기간(from~to, epoch ms)을 같이 들고 있어야 x축이 "선택한 기간" 전체를 그린다
   const [history, setHistory] = useState({ items: [], from: null, to: null });
@@ -62,6 +63,12 @@ export default function CellDetailPage({ runId }) {
         </select>
       </div>
 
+      {trip && (
+        <div role="alert" className="bg-red-600 text-white font-bold px-4 py-3 rounded mb-4">
+          {tripText(trip)} — 팩 보호 동작으로 충방전이 차단되었습니다
+        </div>
+      )}
+
       {stale && (
         <div className="bg-red-100 text-red-700 p-2 rounded mb-4">
           데이터 수신 중단
@@ -83,13 +90,27 @@ export default function CellDetailPage({ runId }) {
         {cells.map((c) => {
           const s = STATUS_LABEL[c.status] ?? STATUS_LABEL.unknown;
           return (
-            <div key={c.cellId} className="p-4 rounded bg-white border border-slate-200">
+            <div
+              key={c.cellId} data-cell={c.cellId} data-status={c.status}
+              className={`p-4 rounded bg-white border ${
+                c.tripped || c.status === "abnormal" ? "border-2 border-red-500" : "border-slate-200"}`}
+            >
               <div className="flex items-center justify-between">
                 <span className="font-semibold">Cell {c.cellId}</span>
                 <span className={`text-xs px-2 py-0.5 rounded-full ${s.cls}`}>{s.text}</span>
               </div>
               <div className="text-sm text-slate-600 mt-2">{fmt(c.voltage)} V</div>
               <div className="text-sm text-slate-600">{fmt(c.temperature, 1)} °C</div>
+              {/* 품질 — 측정 신뢰도. 배지(셀 상태)와 별개로 이 줄만 주황 */}
+              {c.qualityIssues?.length > 0 && (
+                <div data-quality className="text-xs text-amber-600 mt-1">{qualityText(c.qualityIssues)}</div>
+              )}
+              {/* 판정 이유 — 10초 묶음 평균 기준 */}
+              {c.reasons?.length > 0 && (
+                <ul className={`text-xs mt-1 ${c.status === "abnormal" ? "text-red-700" : c.status === "warning" ? "text-amber-700" : "text-slate-500"}`}>
+                  {c.reasons.map((r) => <li key={r}>{r}</li>)}
+                </ul>
+              )}
             </div>
           );
         })}
@@ -107,6 +128,17 @@ export default function CellDetailPage({ runId }) {
           />
         )}
       </div>
+
+      {/* 온도 추이 — 같은 응답(추가 요청 없음). TRIPPED(과온도)와 HEAT 구간이 전압보다 뚜렷하게 보인다 */}
+      {history.items.length > 0 && (
+        <div className="bg-white rounded p-4 mt-4">
+          <div className="text-sm font-semibold text-slate-700 mb-2">셀 온도 추이 (DB)</div>
+          <TimeSeriesChart
+            items={history.items} field="cell_temperature_c" unit="°C"
+            xMode="absolute" from={history.from} to={history.to}
+          />
+        </div>
+      )}
     </div>
   );
 }

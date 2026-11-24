@@ -22,6 +22,11 @@ export function getTelemetry(runId, params = {}) {
   return api.get(`/runs/${runId}/telemetry`, { params });
 }
 
+/** 최신 샘플 1개 — 명세서 4.3 GET /runs/{run_id}/telemetry/latest (controller_state·trip_reason 확인용) */
+export function getLatestTelemetry(runId) {
+  return api.get(`/runs/${runId}/telemetry/latest`);
+}
+
 /** 장기 추세 (run을 넘어선 조회) — 명세서 4.3 GET /telemetry/aggregate */
 export function getAggregate(params) {
   // params: { device_id, pack_id, from, to, resolution, metric, cell }

@@ -24,7 +24,8 @@ MSW 목업 위에서 개발하고 있다. 화면 코드는 진짜 API 만 부르
 | `src/components/TimeSeriesChart.jsx` · `chartScale.js` | 두 화면 공용 시계열 차트. x축(상대/KST 절대)·y축 눈금·결측 구간 끊기는 `chartScale.js` 한 곳에 있다 |
 | `src/hooks/useRealtimeTelemetry.js` | 개요 창 WS 구독·재연결·수신 중단 판정, 진입 시 REST 백필 |
 | `src/hooks/mergeSeries.js` | 백필(REST)과 실시간(WS)을 `timestamp_utc` 키로 병합·중복 제거·시각순 정렬·5분 초과분 제거 |
-| `src/hooks/useCellData.js` | 셀 상태 창 REST 폴링, 명세 2.1 배열 → 셀 객체 변환(`normalizeCells`), 상태 판정(`judgeStatus`) |
+| `src/hooks/useCellData.js` | 셀 상태 창 REST 폴링, 명세 2.1 배열 → 셀 객체 변환(`normalizeCells`), 최신 샘플로 TRIPPED 확인 |
+| `src/hooks/cellStatus.js` | 셀 상태 판정(`judgeCells`: 절대 + 셀 간 상대, 이유 문장 포함), TRIPPED 판단(`tripInfo`). 두 화면 공용 |
 | `src/api/client.js` · `cells.js` · `auth.js` · `wsUrl.js` | axios 클라이언트(6장 오류 형식 처리, 토큰 첨부, 401 이면 세션 삭제), v0.1 REST 경로 함수, 인증 경로(제안), WS 주소 |
 | `src/api/mockData.js` | 목업 데이터. v0.1 필드 이름 그대로인 **상태 있는 시뮬레이터**(24시간 과거 + 실시간 1초씩) |
 | `src/mocks/handlers/rest.js` · `ws.js` · `auth.js` | v0.1 4장·5장 핸들러 + 인증 제안 경로. 집계·필터·오류 응답을 실제 서버처럼 계산 |
@@ -58,7 +59,7 @@ MSW 목업 위에서 개발하고 있다. 화면 코드는 진짜 API 만 부르
    - **WebSocket 인증.** v0.1 5장 "Authorization 헤더 또는 `?token=` 쿼리 (결정 필요)". 브라우저 WebSocket 은 헤더를 못 붙이므로 쿼리 방식이면 `wsUrl.js` 에 토큰을 붙여야 한다. 지금은 붙이지 않는다(아래 표 #17).
 6. **장비·run 선택.** `App.jsx` 의 `cellguard-001` / `run-20261118-001` 은 목업 값이다. 실제 Gateway 에서는
    `GET /devices`, `GET /devices/{id}/runs` 로 고르는 UI 가 필요하다.
-7. **아래 "팀 확인 필요" 표의 값이 확정되면** 그에 맞춰 핸들러와 화면(특히 `judgeStatus` 의 품질 판정)을 고친다.
+7. **아래 "팀 확인 필요" 표의 값이 확정되면** 그에 맞춰 핸들러와 화면(특히 `cellStatus.js` 의 임계값·trip 문구)을 고친다.
 
 ### 남은 미구현
 
@@ -86,7 +87,7 @@ Gateway 담당자에게 핸들러를 넘길 때 이 표를 같이 주고 확인�
 |---|---|---|---|---|---|
 | 1 | `temperature_quality` enum | `VALID` / `MISSING` 만 사용. summary 의 `temperature_saturated_samples` 는 `SATURATED` 를 가정해 셈(목업은 항상 0) | `src/api/mockData.js`, `src/mocks/handlers/rest.js` | 2.1 이 `array<enum>(4)` 라고만 하고 값 목록이 없다 (전압·전류 품질은 목록이 있음) | `VALID` / `MISSING` / `SATURATED` / `OUT_OF_RANGE`. `SATURATED` 는 4.2 `data_quality.temperature_saturated_samples` 가 이미 전제하고 있다 |
 | 2 | `controller_state` 값 | `DISCHARGING` / `CHARGING` / `TRIPPED` | `src/api/mockData.js` | 2.1 이 "Nano 상태기계 상태" string 이라고만 한다 | 펌웨어 상태기계의 실제 상태 이름 목록을 엣지 담당이 확정해 enum 으로 명시 |
-| 3 | `trip_reason` 문자열 | `OVER_TEMPERATURE` | `src/api/mockData.js` | 2.1 이 "문자열로 정규화(숫자 코드도 문자열)" 라고만 하고 값 목록이 없다 | 펌웨어 trip 코드표를 문자열 enum 으로 (예: `OVER_TEMPERATURE`, `OVER_VOLTAGE`, `UNDER_VOLTAGE` …). 대시보드는 이 값으로 경고 문구를 고른다 |
+| 3 | `trip_reason` 문자열 목록과 화면 문구 | `OVER_TEMPERATURE` 하나. 화면은 `TRIPPED — OVER_TEMPERATURE (과온도)` 배너, 원인 셀은 "최고 온도 셀" 로 추정 | `src/api/mockData.js`, `src/hooks/cellStatus.js` 의 `TRIP_REASONS` | 2.1 이 "문자열로 정규화(숫자 코드도 문자열)" 라고만 하고 값 목록이 없다. TRIPPED 이벤트(2.2)의 `cell_id` 가 null 이라 원인 셀도 알 수 없다 | 펌웨어 trip 코드표를 문자열 enum 으로 (예: `OVER_TEMPERATURE`, `OVER_VOLTAGE`, `UNDER_VOLTAGE` …). 코드마다 화면 문구와 원인 셀 판단 방법을 함께 정하고, 가능하면 TRIPPED 이벤트에 원인 `cell_id` 를 넣어 달라. 정해지면 `TRIP_REASONS` 만 갱신한다 |
 | 4 | `GET /runs/{id}/timeline` 응답 형태 | `{ run_id, items: [{ kind: "event", ...FaultEvent(payload 제외) }] }`, 시간순 | `src/mocks/handlers/rest.js` | 4.4 에 설명만 있고 응답 예시가 없다 | 목업 형태 유지 + `kind` enum `event` / `ai_prediction`. 정렬 기준 시각 필드를 종류와 무관하게 하나로 통일 |
 | 5 | telemetry `resolution=raw` 일 때 `agg` | `null` | `src/mocks/handlers/rest.js` | 4.3 이 "agg 는 resolution 이 raw 가 아닐 때만" 이라고만 하고 raw 일 때 응답값을 정하지 않았다 | `null` |
 | 6 | 묶음(1s 이상) 집계의 `voltage_quality` | 과반이 `VALID` 면 `VALID`, 아니면 가장 많이 나온 비정상 값 | `src/mocks/handlers/rest.js` | 4.3 의 `agg` 는 측정값 집계만 정의하고 품질 필드 집계 규칙이 없다 | 과반 규칙. "하나라도 비정상이면 비정상" 이면 짧은 불량 구간 때문에 긴 묶음이 전부 비정상이 된다 |
@@ -101,6 +102,7 @@ Gateway 담당자에게 핸들러를 넘길 때 이 표를 같이 주고 확인�
 | 15 | 로그인 경로·응답 형식 | `POST /api/v1/auth/login` `{ username, password }` → `{ token, expires_at }`, `POST /auth/logout` → 204, `GET /auth/me` → `{ username, role }`. 토큰 유효 8시간(목업) | `src/mocks/handlers/auth.js`, `src/api/auth.js` | v0.1 4장에 인증 경로가 없다(문서 상태 줄: 관리자 인증 엔드포인트는 「제안」 예정). 8장 #2 "JWT 는 후속" | 목업 형식 그대로. `expires_at` 은 꼭 넣어 달라(프론트가 만료를 판단하는 유일한 값). `role` enum(`admin` / 조회 전용 등)도 정한다 |
 | 16 | 관리자 계정 저장 방식·JWT 서명 키 관리 | 계정은 설정 파일·환경변수(DB 테이블 없음), 비밀번호는 해시. 서명 키는 Gateway 비밀 설정 | (Gateway) | 8장 #6 은 `admins` 테이블(id, pw_hash, role)을 제안하는데, 이번 방침(계정 1~2개 → DB 없이 설정)과 다르다. 서명 키 관리 주체·교체 절차가 없다 | 설정 파일 + Argon2id 해시. 서명 키 생성·보관·교체는 Gateway 담당이 맡고 프론트에는 절대 두지 않는다. 8장 #6 을 이 방식으로 갱신할지 확인 |
 | 17 | 인증 실패 시 클라이언트 동작 | REST 401 → 토큰 삭제 + 로그인 화면. WS 는 토큰을 보내지 않고, 인증 실패를 구분하지 않아 계속 재연결한다(로그인 화면으로 가면 소켓은 닫힘) | `src/api/client.js`, `src/hooks/useRealtimeTelemetry.js` | 5장이 WS 인증 방식(헤더 / `?token=`)을 "결정 필요" 로 두었고, 인증 실패 close code 가 없다(#11 과 연결) | WS 는 `?token=<단기 토큰>`(8장 #9 제안). 인증 실패는 전용 close code(예: `1008` 또는 `4401`)로 닫고, 클라이언트는 그 코드면 재연결을 멈추고 로그아웃한다 |
+| 18 | 셀 상태 판정 임계값 (절대 + 셀 간 상대) | 절대: 40 °C 경고 / 45 °C 이상. 상대(다른 셀 평균 대비): 온도 +5 °C 경고 / +10 °C 이상, 전압 −0.05 V 경고 / −0.10 V 이상. 비교 셀 2개 이상일 때만 | `src/hooks/cellStatus.js` 의 `THRESHOLDS` | v0.1 에 판정 임계값이 없고, 셀 간 편차 기준은 아예 없다. ADR-006 은 "등가회로 잔차 + EWMA" 방향 | 목업 정상 데이터에서 고장 구간 밖 최대 편차는 온도 +2.1 °C, 전압 −0.009 V 라 여유가 있다. 실측 데이터로 정상 편차 분포를 보고 정한다. 잔차·EWMA 가 엣지/서버에서 오면 상대 비교를 그쪽으로 대체 |
 
 **#7 예시 — `GET /runs/{id}/telemetry?cell=3&resolution=1m`** (목업 구현 형태, 명세 보강 후보)
 
@@ -119,6 +121,38 @@ Gateway 담당자에게 핸들러를 넘길 때 이 표를 같이 주고 확인�
   "has_more": false
 }
 ```
+
+### 셀 상태 판정 규칙 (개요·셀 상태 공용, `src/hooks/cellStatus.js`)
+
+셀 카드의 색·배지와 그 아래 **판정 이유 문장**(예: "다른 셀보다 7.4°C 높음")은 아래 규칙에서 나온다. 모두 검사하고 가장 나쁜 상태를 쓴다.
+임계값은 전부 **[v0.1 미정의 — 팀 확인 필요]** (아래 표 #18).
+
+| 순서 | 규칙 | 경고 | 이상 |
+|---|---|---|---|
+| 0 | 전압·온도 값이 없음 (결측 슬롯, 품질 `MISSING` 으로 값이 없는 경우 포함) | — | — (회색 "확인 불가") |
+| 1 | 품질 플래그 (명세 2.1): `voltage_quality` / `temperature_quality` ≠ `VALID` | **배지 영향 없음** — 아래 "품질 플래그는 배지와 분리" | — |
+| 2 | 절대 온도 | 40 °C 이상 | 45 °C 이상 |
+| 3 | **셀 간 상대 비교** — 그 셀 온도 − 다른 셀 평균 | +5 °C 이상 | +10 °C 이상 |
+| 3 | **셀 간 상대 비교** — 다른 셀 평균 − 그 셀 전압 | 0.05 V 이상 낮음 | 0.10 V 이상 낮음 |
+| 4 | `controller_state = TRIPPED` 또는 `trip_reason` 있음 | 화면 상단 빨간 배너 `TRIPPED — <trip_reason>` | 원인 셀(과온도면 최고 온도 셀) 빨간 테두리 |
+
+- 상대 비교는 같은 팩·같은 전류를 받는 셀끼리 비교하므로 충방전에 따른 공통 변화가 상쇄되고, 한 셀만 벗어나는 **열화 초기**를
+  절대 임계값보다 먼저 잡는다(`cell3-degrading` 에서 40 °C 도달 약 50초 전부터 경고). ADR-006 의 등가회로 잔차 + EWMA 가 들어오기 전까지의 단순 대용이다.
+- 비교할 다른 셀 값이 2개 이상일 때만 상대 비교를 한다(셀 2 온도 결측 등으로 1:1 비교가 되는 것을 막는다).
+- 개요 창은 매초 최신 샘플, 셀 상태 창은 마지막으로 **완결된** 10초 묶음 평균으로 판정한다. TRIPPED 는 개요 창은 마지막 정상 샘플,
+  셀 상태 창은 `GET /runs/{id}/telemetry/latest` 로 본다(10초 묶음에는 `controller_state` 가 없다).
+- 목업 `normal` 에서는 고장 구간 밖 경고·이상이 0건이다(24시간 전체, 품질 불량 샘플 포함 확인).
+
+**결정: 품질 플래그는 배지(셀 상태)와 분리한다.**
+
+- 배지는 "셀 상태", 품질 플래그는 "측정 신뢰도"다. 둘을 섞지 않는다. 품질 불량은 배지를 주황으로 올리지 않는다.
+- 근거: ADR-006 은 센서 품질이 불확실하면 **관련 동작을 금지**하는 것으로 품질을 별도 취급하고, 그것을 "이상" 으로 판정하지 않는다.
+  명세 1.4 의 "품질이 나쁘면 관련 동작 금지" 도 같은 뜻이다. "관련 동작 금지" 와 "이상 판정" 은 다른 얘기다.
+- **"관련 동작 금지" 는 지킨다:** 품질이 `VALID` 가 아닌 값은 판정에 쓰지 않는다. 전압 품질이 불량이면 그 셀의 전압 규칙을 건너뛰고,
+  다른 셀의 상대 비교 기준값에서도 뺀다(온도도 같다). 값이 아예 없으면 규칙 0 의 "확인 불가".
+- **품질 정보는 카드에 표시하되 판정과 분리한다:** 카드 안에 `품질: 전압 AREF_INVALID` 줄을 **주황 글자**로 따로 보여 주고(두 화면 모두),
+  판정 이유 목록에는 `전압 품질 AREF_INVALID — 전압 판정 제외` 를 남긴다. 배지·카드 테두리 색은 바뀌지 않는다.
+- `judgeCells` 는 셀마다 `status`(배지)·`reasons`(이유 문장)와 별도로 `qualityIssues: [{ field, quality }]` 를 돌려준다.
 
 ### 확정: 개요 창 실시간 그래프의 롤링 윈도우 — (b) 진입 시 REST 백필 + WS 이어 붙이기
 
@@ -163,7 +197,8 @@ URL 에 `?mock_scenario=<이름>` 을 붙이고 새로고침한다 (또는 `.env
 | `normal` (기본) | 1초마다 텔레메트리. 과거 24시간에 셀 3 HEAT 주입 구간(40 °C 초과) 2회 포함 |
 | `stop-after-10s` | 10개 보낸 뒤 소켓은 연 채 침묵 → 약 5초 뒤 "데이터 수신 중단" 배너 |
 | `drop-connection` | 5초 뒤 서버가 끊고 20초간 재접속 거부 → 재연결 지수 백오프(1→2→4→8→15초) |
-| `cell3-degrading` | 셀 3 ESR 열화. 온도가 계속 올라 경고(40 °C) → 이상(45 °C) → 50 °C 에서 TRIPPED |
+| `cell3-degrading` | 셀 3 ESR 열화. 첫 조회 1분 전부터 시작. 다른 셀보다 +5 °C 에서 곧바로 경고(상대 비교) → 40 °C → 45 °C(이상) → 50 °C 에서 TRIPPED(약 2분) |
+| `cell3-degrading-fast` | 데모용. 열화가 이미 진행된 상태(첫 조회 때 셀 3 약 48 °C)에서 시작 → 약 15초 뒤 TRIPPED 배너. 기다릴 필요 없음 |
 | `slow-backfill` | `GET /runs/{id}/telemetry` 를 3초 늦게 응답 → 개요 창 백필보다 WS 가 먼저 흐르는 상황 (`?__delay=3000` 과 같은 효과) |
 | `backfill-error` | `GET /runs/{id}/telemetry` 가 항상 500 → 백필이 실패해도 실시간이 도는지 (`__mock/error` 와 같은 응답) |
 

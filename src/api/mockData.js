@@ -60,7 +60,8 @@ export const mockSamples = [];
 /** 2.2 FaultEvent[] — 시뮬레이터가 상태 변화에 맞춰 채운다 */
 export const mockEvents = [];
 
-const options = { cell3Degrading: false };
+// cell3DegradeLeadS: 첫 조회 몇 초 전에 열화가 시작됐다고 칠지. 기본 60. 크게 잡으면 이미 진행된 상태에서 시작한다
+const options = { cell3Degrading: false, cell3DegradeLeadS: 60 };
 let sim = null;
 
 /** 시뮬레이션 옵션. 첫 syncToNow() 전에만 바꿀 수 있다 (src/mocks/scenarios.js 가 부른다) */
@@ -113,12 +114,12 @@ function mulberry32(seed) {
   };
 }
 
-function createSimulator(startMs, historyS, { cell3Degrading }) {
+function createSimulator(startMs, historyS, { cell3Degrading, cell3DegradeLeadS }) {
   const rng = mulberry32(20261118);
   const noise = (amp) => (rng() * 2 - 1) * amp;
   const cellOffsetV = [0.004, -0.003, 0.0, 0.002];
   const temps = [26.2, 26.0, 26.4, 26.1];
-  const degradeFromT = historyS - 60;   // cell3-degrading: 첫 조회 1분 전부터 열화 시작
+  const degradeFromT = historyS - cell3DegradeLeadS;   // cell3-degrading: 첫 조회 cell3DegradeLeadS 초 전부터 열화 시작
   const heats = HEAT_REQUEST_BEFORE_S.map((before) => {
     const request = historyS - before;
     return { request, release: request + HEAT_DURATION_S };
@@ -162,7 +163,8 @@ function createSimulator(startMs, historyS, { cell3Degrading }) {
       let rate = 0.02;
       if (i === 2 && heating) { target = 43.5; rate = 0.006; }
       if (i === 2 && cooling) rate = 0.006;
-      if (i === 2 && degrading) target = Math.min(27 + 0.2 * (t - degradeFromT), 55);
+      // 열화는 HEAT 회복(느린 냉각 0.006)보다 우선한다. 겹치면 회복 속도에 묶여 TRIPPED 가 수 분 늦어졌다
+      if (i === 2 && degrading) { target = Math.min(27 + 0.2 * (t - degradeFromT), 55); rate = 0.02; }
       temps[i] += (target - temps[i]) * rate + noise(0.03);
     }
     if (heating && !observable && temps[2] > 35) {
