@@ -3,7 +3,8 @@ import { clearSession, getToken } from "../auth/session";
 
 const api = axios.create({
   baseURL: import.meta.env.VITE_API_BASE_URL,
-  timeout: 8000,
+  // 서버가 느릴 때(1GB 서버, InfluxDB 범위 조회가 8초를 넘기곤 한다) 일찍 끊으면 화면이 비고 같은 요청이 계속 쌓인다
+  timeout: 30000,
 });
 
 // 명세서 1.4 — 로그인 토큰(JWT)을 Bearer 로 붙인다. 토큰은 auth/session.js 가 관리한다 (localStorage.cg_token)
