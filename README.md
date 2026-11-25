@@ -77,8 +77,9 @@ Gateway 를 로컬에서 띄우는 법(`develop` 브랜치): `.env.example` → 
 
 | 파일 | 역할 |
 |---|---|
-| `src/main.jsx` | 개발 모드 + `VITE_USE_MOCK=true` 일 때만 MSW 워커를 켠 뒤 렌더한다 |
-| `src/App.jsx` | 세션이 없으면 로그인 화면, 있으면 탭 전환(개요 / 셀 상태) + 계정명·로그아웃. `VITE_AUTH_MODE=off`(개발 전용)면 로그인 우회. `deviceId`·`runId` 는 아직 고정값 |
+| `src/main.jsx` | `VITE_USE_MOCK` 이 `true`(전부 목업) 또는 `auth`(로그인만 목업)일 때만 MSW 워커를 켠 뒤 렌더한다 |
+| `src/hooks/useActiveRun.js` | 화면이 볼 장비·run 을 서버에서 고른다 (고정 ID 없음) |
+| `src/App.jsx` | 세션이 없으면 로그인 화면, 있으면 탭 전환(개요 / 셀 상태) + 계정명·로그아웃. `VITE_AUTH_MODE=off`(개발 전용)면 로그인 우회. `deviceId`·`runId` 는 `useActiveRun` 이 서버에서 고른다 |
 | `src/pages/LoginPage.jsx` · `OverviewPage.jsx` · `CellDetailPage.jsx` | 세 화면 |
 | `src/auth/session.js` · `useSession.js` | 토큰 저장소(메모리 + `localStorage.cg_token` / `cg_token_expires_at`). 1초마다 만료·삭제 확인 |
 | `src/components/TimeSeriesChart.jsx` · `chartScale.js` | 두 화면 공용 시계열 차트. x축(상대/KST 절대)·y축 눈금·결측 구간 끊기는 `chartScale.js` 한 곳에 있다 |
@@ -90,7 +91,7 @@ Gateway 를 로컬에서 띄우는 법(`develop` 브랜치): `.env.example` → 
 | `src/api/mockData.js` | 목업 데이터. v0.1 필드 이름 그대로인 **상태 있는 시뮬레이터**(24시간 과거 + 실시간 1초씩) |
 | `src/mocks/handlers/rest.js` · `ws.js` · `auth.js` | v0.1 4장·5장 핸들러 + 인증 제안 경로. 집계·필터·오류 응답을 실제 서버처럼 계산 |
 | `src/mocks/scenarios.js` · `browser.js` | 목업 시나리오 스위치, 워커 구성 |
-| `public/mockServiceWorker.js` | `msw init` 생성 파일. 빌드 결과에서는 `vite.config.js` 플러그인이 제거 |
+| `public/mockServiceWorker.js` | `msw init` 생성 파일. `VITE_USE_MOCK` 이 `true`·`auth` 가 아닌 빌드에서는 `vite.config.js` 플러그인이 제거 |
 
 ### Gateway 연동 체크리스트
 
@@ -99,17 +100,17 @@ Gateway 를 로컬에서 띄우는 법(`develop` 브랜치): `.env.example` → 
 1. ~~`VITE_USE_MOCK=false`~~ → 모드 조합으로 정리 (`.env.development.local`).
 2. ~~주소~~ → `VITE_API_BASE_URL=/api/v1` + Vite 프록시. Gateway 가 `localhost:3000` 이 아니면 `vite.config.js` 의 proxy `target` 과 `VITE_WS_URL` 을 바꾼다.
 3. ~~CORS~~ → Vite 프록시로 같은 origin. Gateway 에는 CORS 설정이 없다(실측). 나중에 WS 도 프록시로 넘기려면 proxy 에 `ws: true` 가 필요하다.
-4. **프로덕션 경로 불일치 — 배포 전에 반드시 맞출 것.**
-   - 지금 Dockerfile 은 `VITE_API_BASE_URL=/api` 로 빌드하고, `nginx.conf` 는 `/api/xxx` 를 `gateway:3000/xxx` 로 넘긴다(`/api` 를 떼고 넘김).
-   - 그래서 브라우저의 `/api/runs/…` 가 Gateway 에는 `/runs/…` 로 도착한다. v0.1 경로는 `/api/v1/runs/…` 라서 맞지 않는다.
-   - WS 도 `VITE_WS_URL` 이 없어서 `/api` + `/ws` = `/api/ws` 로 추론되고, Gateway 에는 `/ws` 로 도착한다(v0.1 은 `/api/v1/ws`).
-   - 맞추는 방법 예: 빌드 시 `VITE_API_BASE_URL=/api/v1` 로 두고 nginx 에서 `rewrite` 를 빼서 경로를 그대로 넘긴다. Gateway 담당자와 함께 정한다.
+4. ~~프로덕션 경로 불일치~~ → **처리함 (서버 배포본).** Dockerfile 은 `VITE_API_BASE_URL=/api/v1`, `VITE_WS_URL=` (비움 → `wsUrl()` 이 접속한
+   페이지의 호스트로 `wss://<host>/api/v1/ws` 를 만든다), `VITE_USE_MOCK=auth` 로 빌드한다. `nginx.conf` 의 `/api/v1/` 규칙은 경로를 떼지 않고
+   그대로 Gateway 로 넘기며 WebSocket 업그레이드도 통과시킨다(`/api/health` 같은 기존 `/api/` 규칙은 그대로).
+   - **`VITE_USE_MOCK=auth`**: 로그인(`/auth/*`)만 MSW 목업이고 나머지 REST·WS 는 실제 Gateway 로 간다. 서버 배포본의 로그인 화면은 목업 로그인이다
+     (`AUTH_OFF` 우회는 개발 서버 전용이라 서버에서는 쓸 수 없다). 인증은 미구현 결정이므로 이 로그인은 화면용일 뿐 데이터 API 를 막지 않는다.
 5. ~~인증~~ → **로그인은 미구현으로 팀 결정(2026-11-25).** 대시보드에는 목업/개발용 구현만 남아 있다(위 "로그인 우회").
    남은 것은 WS 인증·인증 실패 close code·구독 ack 결정뿐이다 → `docs/gateway-requests.md` #2.
    참고: 목업 로그인(`src/mocks/handlers/auth.js`)은 `VITE_MOCK_ADMIN_ID` / `VITE_MOCK_ADMIN_PW` 와 평문 비교하는 목업 전용이고, 토큰은 서명 없는 가짜다.
    인증을 도입하게 되면 비밀번호 해시·JWT 서명 키는 Gateway 비밀 설정에만 두고, 프론트(`VITE_*`)에는 절대 두지 않는다.
-6. **장비·run 선택.** `App.jsx` 의 `cellguard-001` / `run-20261118-001` 은 목업 값이다. 실제 Gateway 에서는
-   `GET /devices`, `GET /devices/{id}/runs` 로 고르는 UI 가 필요하다.
+6. ~~장비·run 선택~~ → `src/hooks/useActiveRun.js` 가 `GET /devices`(온라인 우선, 마지막 수신 최신) → `GET /devices/{id}/runs`(마지막 샘플 최신)로
+   자동으로 고르고 30초마다 갱신한다. 장비·run 을 사람이 고르는 UI 는 아직 없다.
 7. **아래 "팀 확인 필요" 표의 값이 확정되면** 그에 맞춰 핸들러와 화면(특히 `cellStatus.js` 의 임계값·trip 문구)을 고친다.
 
 ### 남은 미구현
@@ -228,12 +229,12 @@ API Gateway 가 나오기 전까지 [MSW](https://mswjs.io) 3.x 로 REST 와 Web
 화면 개발을 진행한다. 앱 코드는 실제 주소(`/api/v1` — Vite 프록시 경유,
 `ws://localhost:3000/api/v1/ws`)를 그대로 쓰고, 목업은 `src/mocks/` 와 `src/api/mockData.js` 에만 둔다.
 
-- **켜고 끄기:** `.env.development` 의 `VITE_USE_MOCK=true` 일 때만 개발 서버에서 워커가 켜진다.
-- **프로덕션:** 워커는 `main.jsx` 의 `import.meta.env.DEV` 분기 안에서 동적 import 하므로 번들에 들어가지 않는다.
+- **켜고 끄기:** `VITE_USE_MOCK=true` 는 전부 목업, `auth` 는 로그인만 목업(나머지는 실제 Gateway), `false` 는 목업 없음. 서버 배포본(Dockerfile)은 `auth`.
+- **목업을 끈 빌드:** 워커는 `main.jsx` 의 `VITE_USE_MOCK` 분기 안에서 동적 import 하므로 번들에 들어가지 않는다.
   `public/mockServiceWorker.js` 는 `vite.config.js` 의 `excludeMswWorker` 플러그인이 빌드 결과(`dist/`)에서 지운다.
 - **WS 핸들러 주소는 정확히 지정한다.** 와일드카드로 넓게 잡으면 Vite HMR 소켓까지 잡힐 수 있다.
 - **훅과 컴포넌트는 목업의 존재를 모른다.** 항상 진짜 API 를 부르고 MSW 가 가로챈다.
-- **목업 로그인 계정:** `.env.development` 의 `VITE_MOCK_ADMIN_ID` / `VITE_MOCK_ADMIN_PW` (기본 `admin` / `cellguard-dev`). 목업 전용 평문 비교이고, 프로덕션 빌드에는 들어가지 않는다.
+- **목업 로그인 계정:** `.env.development` 의 `VITE_MOCK_ADMIN_ID` / `VITE_MOCK_ADMIN_PW` (기본 `admin` / `cellguard-dev`). 목업 전용 평문 비교다. 목업을 켠 배포본에서는 이 값이 번들(브라우저)에 그대로 들어가므로 실제 비밀번호를 쓰지 않는다.
   목업 토큰은 서명 없는 가짜이며, 다른 목업 API 는 토큰을 검사하지 않는다.
 - **과거 데이터 24시간:** 첫 요청 때 86,400개 샘플을 한 번에 만든다(측정: 약 0.5~0.9초, 힙 약 46MB, 1회). HEAT 고장 주입은 첫 조회 약 12시간 전과 약 20분 전 2회.
 

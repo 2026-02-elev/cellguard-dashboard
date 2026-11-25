@@ -33,6 +33,8 @@ export const THRESHOLDS = {
 // cause: TRIPPED 원인 셀을 고르는 방법. 없으면 배너만 띄운다.
 export const TRIP_REASONS = {
   OVER_TEMPERATURE: { label: "과온도", cause: "max_temperature" },
+  // 엣지(라즈베리파이)가 TRIP 명령을 보낸 경우 — 시연모드에서 AI 가 고장을 검출해 차단할 때 이 사유가 온다
+  HOST_TRIP: { label: "엣지 AI 차단", cause: null },
 };
 
 const RANK = { normal: 0, unknown: 1, warning: 2, abnormal: 3 };
