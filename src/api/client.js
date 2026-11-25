@@ -26,7 +26,8 @@ api.interceptors.response.use(
     // 401(토큰 없음·만료·서명 불일치) → 토큰을 지운다 → App 이 로그인 화면으로 바꾼다.
     // 목업은 /auth/me 외에는 토큰을 검사하지 않으므로 실제 Gateway 에서 주로 타는 경로다.
     // 로그인 요청 자체의 401(비밀번호 틀림)은 세션이 없으니 지울 것도 없고, 오류는 그대로 화면에 전달된다.
-    if (wrapped.status === 401) clearSession();
+    // 명령 PIN 이 틀려도(skipSessionClear) 로그인 세션은 그대로 둔다
+    if (wrapped.status === 401 && !err.config?.skipSessionClear) clearSession();
     return Promise.reject(wrapped);
   }
 );

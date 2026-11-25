@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import OverviewPage from "./pages/OverviewPage";
 import CellDetailPage from "./pages/CellDetailPage";
+import ControlPage from "./pages/ControlPage";
 import LoginPage from "./pages/LoginPage";
 import { useSession } from "./auth/useSession";
 import { clearSession } from "./auth/session";
@@ -66,6 +67,13 @@ function Dashboard({ authOff = false }) {
         >
           셀 상태
         </button>
+        <button
+          onClick={() => setTab("control")}
+          className={`text-sm px-3 py-1 rounded ${
+            tab === "control" ? "bg-slate-800 text-white" : "text-slate-600"}`}
+        >
+          제어
+        </button>
         <span className="ml-auto text-xs text-slate-400">
           {deviceId ? `${deviceId} / ${runId}` : "장비 확인 중…"}
         </span>
@@ -89,6 +97,8 @@ function Dashboard({ authOff = false }) {
         </p>
       ) : tab === "overview" ? (
         <OverviewPage deviceId={deviceId} runId={runId} />
+      ) : tab === "control" ? (
+        <ControlPage deviceId={deviceId} runId={runId} />
       ) : (
         <CellDetailPage deviceId={deviceId} runId={runId} />
       )}
