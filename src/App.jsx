@@ -5,6 +5,7 @@ import LoginPage from "./pages/LoginPage";
 import { useSession } from "./auth/useSession";
 import { clearSession } from "./auth/session";
 import { getMe, logout } from "./api/auth";
+import { useActiveRun } from "./hooks/useActiveRun";
 
 // [인증 미구현 — 팀 결정 2026-11-25] 인증은 팀 결정으로 미구현(v0.1 8장 #2 "1차 미적용"). Gateway 에 /auth/* 가 없다.
 // 아래 로그인 분기(LoginPage·useSession·getMe·로그아웃)는 나중에 인증을 도입할 때 쓰려고 남겨 둔다.
@@ -45,9 +46,8 @@ function Dashboard({ authOff = false }) {
       .catch(() => { /* 401 이면 client.js 가 세션을 지운다 */ });
     return () => { cancelled = true; };
   }, [authOff]);
-  // 장비·run 선택 UI(명세서 7장 장비 드롭다운 등)가 생기면 setter 를 꺼내 쓴다
-  const [deviceId] = useState("cellguard-001");
-  const [runId] = useState("run-20261118-001");
+  // 장비·run 은 서버에서 고른다(온라인 장비의 가장 최근 run). 선택 UI(명세서 7장 장비 드롭다운 등)가 생기면 바꾼다
+  const { deviceId, runId, error } = useActiveRun();
 
   return (
     <div className="min-h-screen bg-slate-100">
@@ -67,7 +67,7 @@ function Dashboard({ authOff = false }) {
           셀 상태
         </button>
         <span className="ml-auto text-xs text-slate-400">
-          {deviceId} / {runId}
+          {deviceId ? `${deviceId} / ${runId}` : "장비 확인 중…"}
         </span>
         {authOff ? (
           <span className="text-xs px-2 py-0.5 rounded bg-amber-100 text-amber-800" title="VITE_AUTH_MODE=off — 개발 전용 인증 우회">
@@ -83,7 +83,11 @@ function Dashboard({ authOff = false }) {
         )}
       </nav>
 
-      {tab === "overview" ? (
+      {!runId ? (
+        <p className="p-6 text-sm text-slate-500">
+          {error ? `장비·실험을 불러오지 못했습니다: ${error} (30초마다 다시 시도합니다)` : "장비·실험을 불러오는 중…"}
+        </p>
+      ) : tab === "overview" ? (
         <OverviewPage deviceId={deviceId} runId={runId} />
       ) : (
         <CellDetailPage deviceId={deviceId} runId={runId} />
