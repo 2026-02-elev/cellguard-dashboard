@@ -56,11 +56,29 @@ export function qualityText(issues) {
   return `품질: ${issues.map((q) => `${q.field === "voltage" ? "전압" : "온도"} ${q.quality}`).join(" / ")}`;
 }
 
-/** 샘플의 TRIPPED 상태. 아니면 null */
+// [v0.1 미정의 — 팀 확인 필요] "트립 아님" 을 뜻하는 값. 엣지·펌웨어 담당자와 정해야 한다.
+// v0.1 2.1 은 trip_reason 을 string|null 로만 정했고, 실제 Gateway(mockHardware_v2) 는 정상 시 "NONE" 을 보낸다.
+// 우리 목업은 null 을 보낸다. 확정 전까지 둘 다 정상으로 본다.
+const NO_TRIP_REASONS = new Set(["", "NONE"]);
+// controller_state 가 이 값이면 trip_reason 이 남아 있어도 트립이 아니다 (상태기계가 정상이라고 말하는 쪽을 믿는다).
+// "NORMAL" 은 Gateway(mockHardware_v2), CHARGING/DISCHARGING 은 우리 목업 값이다. 값 목록은 README "팀 확인 필요" #2.
+const NORMAL_CONTROLLER_STATES = new Set(["NORMAL", "CHARGING", "DISCHARGING"]);
+
+/** "NONE"·빈 문자열·null → null. 그 외 문자열은 그대로 */
+const meaningfulReason = (r) => (r == null || NO_TRIP_REASONS.has(r) ? null : r);
+
+/**
+ * 샘플의 TRIPPED 상태. 아니면 null.
+ *  - controller_state === "TRIPPED" → 트립 (reason 이 "NONE" 이면 reason 은 null)
+ *  - controller_state 가 정상 상태 목록에 있으면 → 트립 아님
+ *  - 그 밖(상태가 없거나 모르는 값)은 의미 있는 trip_reason 이 있을 때만 트립
+ */
 export function tripInfo(sample) {
   if (!sample) return null;
-  const reason = sample.trip_reason ?? null;
-  if (sample.controller_state !== "TRIPPED" && !reason) return null;
+  const reason = meaningfulReason(sample.trip_reason);
+  const state = sample.controller_state ?? null;
+  const tripped = state === "TRIPPED" || (!NORMAL_CONTROLLER_STATES.has(state) && reason != null);
+  if (!tripped) return null;
   return { reason, label: TRIP_REASONS[reason]?.label ?? null, cause: TRIP_REASONS[reason]?.cause ?? null };
 }
 

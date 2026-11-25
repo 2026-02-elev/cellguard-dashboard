@@ -421,6 +421,8 @@ export const restHandlers = [
     return HttpResponse.json(telemetry(query(request)));
   })),
 
+  // [v0.1 미정의 — 팀 확인 필요] 응답 형태. 목업은 v0.1 대로 샘플을 바로 준다. 실제 Gateway 는 { run_id, item }.
+  // 클라이언트(api/cells.js unwrapLatest)가 둘 다 받으므로 확정 전에는 목업을 바꾸지 않는다 (docs/gateway-requests.md).
   http.get(`${API}/runs/:runId/telemetry/latest`, route(({ params }) => {
     assertRun(params.runId);
     const samples = syncToNow();

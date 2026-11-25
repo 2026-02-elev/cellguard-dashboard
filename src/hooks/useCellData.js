@@ -61,6 +61,7 @@ export function useCellData(runId, { pollMs = POLL_MS } = {}) {
         const items = telRes.data.items ?? [];
         const last = items[items.length - 1];
         // 최신 샘플이 결측 슬롯이면 상태를 알 수 없으므로 이전 TRIPPED 판단을 유지한다
+        // latestRes.data 는 getLatestTelemetry 가 {item} 래핑을 풀어 둔 샘플이다 (api/cells.js unwrapLatest)
         const latest = latestRes.data;
         if (latest?.record_status === "OK") tripRef.current = tripInfo(latest);
         setTrip(tripRef.current);

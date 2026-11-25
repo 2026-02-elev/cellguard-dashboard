@@ -22,9 +22,22 @@ export function getTelemetry(runId, params = {}) {
   return api.get(`/runs/${runId}/telemetry`, { params });
 }
 
-/** 최신 샘플 1개 — 명세서 4.3 GET /runs/{run_id}/telemetry/latest (controller_state·trip_reason 확인용) */
-export function getLatestTelemetry(runId) {
-  return api.get(`/runs/${runId}/telemetry/latest`);
+/**
+ * latest 응답 → 샘플 1건 (없으면 null).
+ * [v0.1 미정의 — 팀 확인 필요] v0.1 4.3 은 "마지막 샘플 1건" 이라고만 하고 예시가 없다.
+ *   - 실제 Gateway(develop): { run_id, item: {…샘플} }   (샘플이 없으면 item: null)
+ *   - 우리 목업(MSW):        샘플을 바로 준다
+ * 둘 다 받는다. 응답에 item 키가 있으면 item, 없으면 응답 자체를 샘플로 본다.
+ */
+export function unwrapLatest(body) {
+  if (body && typeof body === "object" && "item" in body) return body.item ?? null;
+  return body ?? null;
+}
+
+/** 최신 샘플 1개 — 명세서 4.3 GET /runs/{run_id}/telemetry/latest (controller_state·trip_reason 확인용). res.data 는 항상 샘플(또는 null) */
+export async function getLatestTelemetry(runId) {
+  const res = await api.get(`/runs/${runId}/telemetry/latest`);
+  return { ...res, data: unwrapLatest(res.data) };
 }
 
 /** 장기 추세 (run을 넘어선 조회) — 명세서 4.3 GET /telemetry/aggregate */

@@ -1,5 +1,5 @@
 import { useMemo } from "react";
-import { useRealtimeTelemetry } from "../hooks/useRealtimeTelemetry";
+import { POLL_MS, useRealtimeTelemetry } from "../hooks/useRealtimeTelemetry";
 import { normalizeCells } from "../hooks/useCellData";
 import { judgeCells, lastOkSample, qualityText, tripInfo, tripText } from "../hooks/cellStatus";
 import TimeSeriesChart from "../components/TimeSeriesChart";
@@ -16,7 +16,9 @@ const REASON_COLOR = { warning: "text-amber-700", abnormal: "text-red-700", unkn
 const fmt = (v, digits = 2) => (v == null ? "--" : v.toFixed(digits));
 
 export default function OverviewPage({ deviceId, runId }) {
-  const { latest, series, connected, stale, backfill, windowSec, cellCount } = useRealtimeTelemetry({ deviceId, runId });
+  const { latest, series, connected, stale, backfill, mode, windowSec, cellCount } = useRealtimeTelemetry({ deviceId, runId });
+  // poll 모드(VITE_WS_MODE=poll)는 WS 가 아니므로 배지에서 구분한다 (v0.1 6.1 폴링 대비책)
+  const connectedLabel = mode === "poll" ? `REST 폴링 (${POLL_MS / 1000}초)` : "실시간 연결됨";
 
   // TRIPPED 는 마지막 OK 샘플로 본다 (결측 슬롯 1초에 배너가 깜빡이지 않게)
   const trip = useMemo(() => tripInfo(lastOkSample(series)), [series]);
@@ -33,7 +35,7 @@ export default function OverviewPage({ deviceId, runId }) {
         <h1 className="text-2xl font-bold text-slate-800">CellGuard 대시보드</h1>
         <span className={`text-xs px-2 py-0.5 rounded-full ${
           connected ? "bg-green-100 text-green-700" : "bg-slate-200 text-slate-600"}`}>
-          {connected ? "실시간 연결됨" : "연결 끊김"}
+          {connected ? connectedLabel : "연결 끊김"}
         </span>
         {latest?.source && (
           <span className="text-xs px-2 py-0.5 rounded-full bg-slate-100 text-slate-600">
