@@ -53,7 +53,9 @@ export default function TimeSeriesChart({
   if (!values.length) {
     return <div className="text-sm text-slate-400 py-12 text-center">표시할 값 없음</div>;
   }
-  const yScale = valueTicks(Math.min(...values), Math.max(...values));
+  // 최소 표시 폭: 전압은 ADC 분해능(약 8.5 mV)의 6칸 ≈ 0.05 V, 온도는 1 °C (센서 한 단계 약 0.07 °C)
+  const minSpan = unit === "V" ? 0.05 : unit === "°C" ? 1 : 0;
+  const yScale = valueTicks(Math.min(...values), Math.max(...values), 4, minSpan);
 
   const xSpan = x1 - x0 || 1;
   const x = (t) => PAD.l + ((t - x0) / xSpan) * (W - PAD.l - PAD.r);

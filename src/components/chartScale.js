@@ -55,7 +55,14 @@ export function timeTicks({ mode, from, to }) {
  * y축: 1·2·5 단위의 보기 좋은 눈금. 소수 자릿수는 눈금 간격에서 정한다
  * (1.630~1.635V 이면 간격 0.002 → 소수 3자리 → 1.630 / 1.632 / 1.634 / 1.636 처럼 서로 다르다).
  */
-export function valueTicks(min, max, target = 4) {
+export function valueTicks(min, max, target = 4, minSpan = 0) {
+  // 값이 측정 분해능(전압 ADC 한 단계 약 8.5 mV) 몇 칸 안에서만 움직이면 축이 그 잡음에 맞춰 확대되어
+  // 계단 한 칸이 그래프를 가로지르는 큰 변동처럼 보인다. 범위가 minSpan 보다 좁으면 가운데를 기준으로 minSpan 까지 넓힌다.
+  if (minSpan > 0 && max - min < minSpan) {
+    const mid = (min + max) / 2;
+    min = mid - minSpan / 2;
+    max = mid + minSpan / 2;
+  }
   if (min === max) {
     const pad = Math.abs(min) * 0.001 || 0.001;
     min -= pad;
