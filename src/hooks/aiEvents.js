@@ -14,11 +14,64 @@ export const MATCH_LABELS = {
   none: "주입 없음 — 실제 이상 또는 오탐",
 };
 
+// 엣지 이름(classifier, load_esr)과 게이트웨이 이름(fault_classifier, load_classifier)을 둘 다 받는다 (계약 A).
+// 서버 AI(MLOps) 모델 이름도 같이 둔다.
 export const MODEL_LABELS = {
-  residual: "잔차 이상탐지",
-  classifier: "고장 분류기",
+  residual: "잔차 이상탐지 ②",
+  classifier: "고장 분류기 ③",
+  fault_classifier: "고장 분류기 ③",
   load_esr: "부하 ESR 판정",
+  load_classifier: "부하 ESR 판정",
+  degradation: "열화 추정 ④",
+  rul: "잔여 수명 예측 ⑤",
+  anomaly: "구간 이상탐지 ⑥",
 };
+
+// 엣지 이름 → 게이트웨이 이름 (OTA·레지스트리 조회용)
+export const EDGE_TO_GATEWAY = { residual: "residual", classifier: "fault_classifier", load_esr: "load_classifier" };
+export const GATEWAY_MODELS = ["residual", "fault_classifier", "load_classifier"];
+
+/** 모델 이름 → 화면 이름. 모르는 이름은 그대로 */
+export const modelLabel = (name) => MODEL_LABELS[name] ?? name ?? "--";
+
+/** "fault_classifier-v3" → "v3" (게이트웨이 버전 문자열에서 모델 이름 접두어를 뗀다) */
+export function shortVersion(version, name) {
+  if (!version) return null;
+  const v = String(version);
+  for (const n of [name, EDGE_TO_GATEWAY[name]].filter(Boolean)) {
+    if (v.startsWith(`${n}-`)) return v.slice(n.length + 1);
+  }
+  return v;
+}
+
+export const STAGE_LABELS = { residual: "② 잔차", classifier: "③ 분류", load_check: "부하 판정" };
+
+/**
+ * ai_prediction_v1 (WS data) 또는 GET ai-predictions 의 행 → 화면용 객체.
+ * 행에 없는 선택 필드(cell_id, stage, match, …)는 payload 에서 읽는다.
+ */
+export function normalizePrediction(row) {
+  if (!row || typeof row !== "object") return null;
+  const p = row.payload && typeof row.payload === "object" ? row.payload : row;
+  const pick = (k) => row[k] ?? p[k] ?? null;
+  return {
+    id: pick("prediction_id"),
+    at: pick("predicted_at"),
+    runId: pick("run_id"),
+    model: pick("model_name"),
+    version: pick("model_version"),
+    isAnomaly: Boolean(pick("is_anomaly")),
+    score: pick("anomaly_score"),
+    probability: pick("probability"),
+    faultType: pick("predicted_fault_type") ?? pick("fault_type"),
+    cell: pick("cell_id"),
+    stage: pick("stage"),
+    match: pick("match"),
+    protection: pick("protection_requested"),
+    event: pick("event"),   // detected | cleared
+    scores: pick("scores"),
+  };
+}
 
 const fault = (t) => FAULT_LABELS[t] ?? t ?? "";
 
