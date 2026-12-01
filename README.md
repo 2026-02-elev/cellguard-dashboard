@@ -86,6 +86,7 @@ Gateway 를 로컬에서 띄우는 법(`develop` 브랜치): `.env.example` → 
 | `src/pages/LoginPage.jsx` · `OverviewPage.jsx` · `CellDetailPage.jsx` | 세 화면 |
 | `src/pages/AiPage.jsx` · `ModelsPage.jsx` · `src/api/ai.js` | AI 판정 · 모델·OTA 화면과 그 REST 경로 |
 | `src/hooks/useFaultAlerts.js` · `aiEvents.js` · `src/components/AlertToaster.jsx` | 실시간 AI 탐지·차단 알림 (WS `events` 구독, 이벤트 분류·문구, 토스트) |
+| `src/components/LiveStatus.jsx` · `FaultFlash.jsx` | 개요 맨 위 큰 상태 배너(차단 / 고장 발생 / 충전 / 방전 / 밸런싱 / 정상, 시연 모드면 단계 표시)와 화면 가운데 큰 고장 알림. 개요 "최근 이벤트"는 고장 주입(COMMANDED)·차단 해제(RESET)까지 보여 준다 |
 | `src/auth/session.js` · `useSession.js` | 토큰 저장소(메모리 + `localStorage.cg_token` / `cg_token_expires_at`). 1초마다 만료·삭제 확인 |
 | `src/components/TimeSeriesChart.jsx` · `chartScale.js` | 두 화면 공용 시계열 차트. x축(상대/KST 절대)·y축 눈금·결측 구간 끊기는 `chartScale.js` 한 곳에 있다 |
 | `src/hooks/useRealtimeTelemetry.js` | 개요 창 WS 구독·재연결·수신 중단 판정, 진입 시 REST 백필. `VITE_WS_MODE=poll` 이면 2초 REST 폴링 |

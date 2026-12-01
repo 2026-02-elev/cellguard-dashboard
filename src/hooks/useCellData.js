@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { getTelemetry, getRunSummary, getRun, getLatestTelemetry } from "../api/cells";
-import { judgeCells, tripInfo } from "./cellStatus";
+import { isOkSample, judgeCells, tripInfo } from "./cellStatus";
 
 const CELL_COUNT = 4;
 const POLL_MS = 10000;   // 장기 그래프라 2초 폴링은 과하다. 10초 권장
@@ -63,7 +63,7 @@ export function useCellData(runId, { pollMs = POLL_MS } = {}) {
         // 최신 샘플이 결측 슬롯이면 상태를 알 수 없으므로 이전 TRIPPED 판단을 유지한다
         // latestRes.data 는 getLatestTelemetry 가 {item} 래핑을 풀어 둔 샘플이다 (api/cells.js unwrapLatest)
         const latest = latestRes.data;
-        if (latest?.record_status === "OK") tripRef.current = tripInfo(latest);
+        if (isOkSample(latest)) tripRef.current = tripInfo(latest);
         setTrip(tripRef.current);
         setCells(judgeCells(normalizeCells(last), { trip: tripRef.current }));
         setSummary(sumRes.data);

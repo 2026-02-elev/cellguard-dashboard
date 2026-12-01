@@ -1,1 +1,7 @@
 @import "tailwindcss";
+
+/* 차단 알림 깜빡임 (FaultFlash) */
+@keyframes flash {
+  0%, 100% { transform: scale(1); filter: brightness(1); }
+  50% { transform: scale(1.04); filter: brightness(1.35); }
+}

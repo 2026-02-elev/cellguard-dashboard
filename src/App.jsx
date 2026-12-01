@@ -5,6 +5,7 @@ import ControlPage from "./pages/ControlPage";
 import AiPage from "./pages/AiPage";
 import ModelsPage from "./pages/ModelsPage";
 import AlertToaster from "./components/AlertToaster";
+import FaultFlash from "./components/FaultFlash";
 import { useFaultAlerts } from "./hooks/useFaultAlerts";
 import LoginPage from "./pages/LoginPage";
 import { useSession } from "./auth/useSession";
@@ -62,13 +63,14 @@ function Dashboard({ authOff = false }) {
   // 장비·run 은 서버에서 고른다(온라인 장비의 가장 최근 run). 선택 UI(명세서 7장 장비 드롭다운 등)가 생기면 바꾼다
   const { deviceId, runId, error } = useActiveRun();
   // 엣지 AI 고장 탐지·차단 실시간 알림 — 어느 탭에 있든 뜬다
-  const { alerts, toasts, unread, dismiss, markRead } = useFaultAlerts(deviceId);
+  const { alerts, toasts, unread, dismiss, markRead, flash, closeFlash } = useFaultAlerts(deviceId);
   const openAi = () => setTab("ai");
   useEffect(() => { if (tab === "ai") markRead(); }, [tab, unread, markRead]);
 
   return (
     <div className="min-h-screen bg-slate-100">
       <AlertToaster toasts={toasts} onDismiss={dismiss} onOpen={openAi} />
+      <FaultFlash alert={flash} onClose={closeFlash} />
       <nav className="bg-white border-b border-slate-200 px-6 py-3 flex gap-4 items-center">
         {TABS.map(([id, label]) => (
           <button
@@ -104,7 +106,7 @@ function Dashboard({ authOff = false }) {
           {error ? `장비·실험을 불러오지 못했습니다: ${error} (30초마다 다시 시도합니다)` : "장비·실험을 불러오는 중…"}
         </p>
       ) : tab === "overview" ? (
-        <OverviewPage deviceId={deviceId} runId={runId} />
+        <OverviewPage deviceId={deviceId} runId={runId} alerts={alerts} />
       ) : tab === "control" ? (
         <ControlPage deviceId={deviceId} runId={runId} />
       ) : tab === "ai" ? (
