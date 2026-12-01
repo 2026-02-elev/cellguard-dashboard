@@ -99,6 +99,11 @@ export function getDegradation(deviceId) {
   return api.get(`/devices/${deviceId}/degradation`);
 }
 
+/** 이상 구간 — 서버 AI ⑥ 오토인코더. GET /runs/{run_id}/anomalies → { run_id, available, result|null } */
+export function getAnomalies(runId) {
+  return api.get(`/runs/${encodeURIComponent(runId)}/anomalies`);
+}
+
 /** 잔여 수명 — 명세서 4.6 GET /devices/{device_id}/rul. 팩·셀별 최신 결과 { device_id, count, items[] } */
 export function getRul(deviceId) {
   return api.get(`/devices/${deviceId}/rul`);
