@@ -71,9 +71,12 @@ Gateway 를 로컬에서 띄우는 법(`develop` 브랜치): `.env.example` → 
 |---|---|
 | **로그인** (미구현 결정 — 목업 전용) | **로그인은 미구현으로 팀 결정(2026-11-25).** 목업·발표 백업 모드(`VITE_AUTH_MODE=on`)에서만 목업 로그인으로 보인다. 관리자 로그인. 토큰이 없으면 이 화면만 보이고, 개요·셀 상태는 렌더되지 않는다(소켓·폴링도 시작 안 함). 로그아웃·만료(`expires_at`)·토큰 삭제·API 401 이면 이 화면으로 돌아온다. `VITE_AUTH_MODE=off`(개발 전용)면 건너뛴다. |
 | **개요** | 진입 시 REST(`/runs/{id}/telemetry`)로 최근 5분을 채우고(백필), 이후 WebSocket(`/api/v1/ws`)으로 1초마다 이어 붙여 셀 4개의 전압·온도·품질 카드와 실시간 전압 그래프(x축 `-5분 … 지금`)를 그린다. 수신이 5초 끊기면 "데이터 수신 중단" 배너, 소켓이 끊기면 지수 백오프로 재연결하고 재연결 시 백필을 다시 불러 끊긴 구간을 채운다. `VITE_WS_MODE=poll` 이면 WS 대신 2초마다 REST 로 같은 5분을 받아 병합한다. |
-| **셀 상태** | REST 로 run 요약(`/runs/{id}/summary`)·run 상세(`/runs/{id}`)·최근 시계열을 10초마다 받아 요약 카드 4개, 셀별 상태 배지를 그린다. 전압 추이 그래프는 기간별로 따로 받는다(10m=`1s`, 1h=`10s`, 6h=`1m`, 24h=`5m`, x축은 KST 시각). |
+| **셀 상태** | REST 로 run 요약(`/runs/{id}/summary`)·run 상세(`/runs/{id}`)·최근 시계열을 10초마다 받아 요약 카드 4개, 셀별 상태 배지를 그린다. 전압 추이 그래프는 기간별로 따로 받는다(10m=`1s`, 1h=`10s`, 6h=`1m`, 24h=`5m`, x축은 KST 시각). "현재 실험 / 장비 전체" 토글: 장비 전체는 run 을 넘어서 `GET /telemetry/aggregate?device_id=` 로 받는다. |
+| **이벤트** | 왼쪽: 지금 run 의 이벤트·AI 판정 타임라인(`/runs/{id}/timeline`, 최신이 위, TRIPPED 빨간 강조, AI 판정 숨기기). 오른쪽: 장비 전체 고장 주입 이력(`/events?device_id=`) — 같은 고장·셀의 REQUESTED→COMMANDED→APPLIED→OBSERVABLE→RELEASED 를 한 줄로 묶어 단계 칩으로 보여 준다(`src/hooks/faultEvents.js`). 10초마다 갱신. |
 | **AI 판정** | 엣지(Pi) AI 의 탐지·차단 이력. `GET /events?event_type=OBSERVABLE,TRIPPED&include_payload=true` 로 받아, `OBSERVABLE`(`details.source=edge_ai`)은 AI 탐지, `TRIPPED`(`details.cause=AI_CUTOFF`)는 AI 판정 배터리 차단, 나머지 `TRIPPED` 는 펌웨어 보호 차단으로 나눈다. 24시간 KPI, 최근 AI 차단(모델·주입 고장·탐지 지연), 이력 표(밸런싱 방전 신호는 기본으로 숨김). |
+| **열화·수명** | 서버 AI(MLOps ④⑤) 결과. 셀별 잔여 수명 카드(`/devices/{id}/rul` — 남은 사이클, 95% 구간, SOH, 가장 짧은 셀 강조, 추정값 안내 문구)와 열화 추세 차트(`/devices/{id}/degradation` — SOH·정전용량·ESR·ESR 변화율 선택, 셀별 최신값 표). 1분마다 갱신. MLOps 가 결과를 올리기 전에는 "아직 결과가 없습니다". |
 | **모델·OTA** | 엣지에 설치된 모델 버전(진단 `SERVICE_START`·`OTA_CHECK`·`OTA_RESULT` 의 `versions`), 엣지가 보고한 OTA 적용 이력(`OTA_RESULT`), 서버 레지스트리(`/models`)·OTA 배포 결과(`/devices/{id}/ota/deployments`). 뒤의 둘은 MLOps → Gateway 연동 뒤 채워진다. |
+| **연결 상태 배지** (상단 바) | `/devices/{id}/health` — 온라인/오프라인·마지막 수신 경과, 마지막 자가진단 결과. 10초마다 갱신. |
 | **실시간 알림** (모든 탭) | `useFaultAlerts` 가 WS `events` 토픽을 따로 구독한다. AI 탐지는 노란 토스트(15초 뒤 닫힘), AI 차단·펌웨어 차단은 빨간 토스트(누를 때까지)와 알림음. 탭의 "AI 판정" 옆에 읽지 않은 수. 재연결 때는 REST 로 놓친 이벤트를 채운다. `VITE_WS_MODE=poll` 이면 3초 REST 폴링. |
 
 ### 파일 역할
@@ -121,13 +124,11 @@ Gateway 를 로컬에서 띄우는 법(`develop` 브랜치): `.env.example` → 
 
 ### 남은 미구현
 
-- **화면:** 장비 선택 드롭다운, 연결 상태 배지(`/devices/{id}/health`), 이벤트 타임라인, 고장 주입 이력, AI 판정 패널,
-  열화 추세·잔여 수명, 배포 이력, 데이터 품질 표시 등 v0.1 7장의 화면 요소 대부분.
+- **화면:** 장비 선택 드롭다운. (연결 상태 배지·이벤트 타임라인·고장 주입 이력·열화 추세·잔여 수명·장기 추세는 연결됨)
 - **개요 창의 run 자동 선택:** 지금은 `App.jsx` 의 고정 `runId`. `GET /devices/{id}/runs?status=OPEN` 으로 찾는 방식은 팀 확인 후 구현(아래 #14).
 - **목업 핸들러:** 화면에서 아직 쓰지 않아 만들지 않았다. 화면이 필요해지면 v0.1 형식대로 추가한다.
-  - 4.3 `GET /telemetry/aggregate`
   - 4.5 자가진단·진단 로그 전체 (`/health-reports`, `/diagnostics`)
-  - 4.6 AI 분석 결과 전체 (`/ai-results`, `/degradation`, `/rul`, `/anomalies`)
+  - 4.6 AI 분석 결과 중 `/ai-results`, `/anomalies` (`/degradation`·`/rul`·4.3 `/telemetry/aggregate` 는 실제 Gateway 형태로 추가함)
   - 4.7 모델 레지스트리·OTA 전체, `/packs/{id}/calibration`
   - 4.8 내보내기 (`/exports/*`), `/artifacts`
   - WS 서버 → 클라이언트 중 `ai_prediction`, `ai_result`, `device_status`, `ota_status` (`telemetry`, `event`, `pong`, `error` 만 구현)
@@ -144,7 +145,7 @@ Gateway 담당자에게 핸들러를 넘길 때 이 표를 같이 주고 확인�
 | 1 | `temperature_quality` enum | `VALID` / `MISSING` 만 사용. summary 의 `temperature_saturated_samples` 는 `SATURATED` 를 가정해 셈(목업은 항상 0) | `src/api/mockData.js`, `src/mocks/handlers/rest.js` | 2.1 이 `array<enum>(4)` 라고만 하고 값 목록이 없다 (전압·전류 품질은 목록이 있음) | `VALID` / `MISSING` / `SATURATED` / `OUT_OF_RANGE`. `SATURATED` 는 4.2 `data_quality.temperature_saturated_samples` 가 이미 전제하고 있다 |
 | 2 | `controller_state` 값, `trip_reason` 정상값 | 목업 `DISCHARGING` / `CHARGING` / `TRIPPED`, 정상 시 `trip_reason: null`. **실제 Gateway(mockHardware_v2) 는 `NORMAL`, 정상 시 `trip_reason: "NONE"`.** `tripInfo` 는 `null`·`""`·`"NONE"` 을 정상으로, `controller_state` 가 `NORMAL`/`CHARGING`/`DISCHARGING` 이면 트립 아님으로 본다 | `src/api/mockData.js`, `src/hooks/cellStatus.js` 의 `NO_TRIP_REASONS`·`NORMAL_CONTROLLER_STATES` | 2.1 이 "Nano 상태기계 상태" string, `trip_reason` 은 `string\|null` 이라고만 한다 | 펌웨어 상태기계의 실제 상태 이름 목록과 "트립 아님" 값(`null` 또는 `"NONE"` 중 하나)을 엣지 담당이 확정해 enum 으로 명시 (`docs/gateway-requests.md` #3) |
 | 3 | `trip_reason` 문자열 목록과 화면 문구 | `OVER_TEMPERATURE` 하나. 화면은 `TRIPPED — OVER_TEMPERATURE (과온도)` 배너, 원인 셀은 "최고 온도 셀" 로 추정 | `src/api/mockData.js`, `src/hooks/cellStatus.js` 의 `TRIP_REASONS` | 2.1 이 "문자열로 정규화(숫자 코드도 문자열)" 라고만 하고 값 목록이 없다. TRIPPED 이벤트(2.2)의 `cell_id` 가 null 이라 원인 셀도 알 수 없다 | 펌웨어 trip 코드표를 문자열 enum 으로 (예: `OVER_TEMPERATURE`, `OVER_VOLTAGE`, `UNDER_VOLTAGE` …). 코드마다 화면 문구와 원인 셀 판단 방법을 함께 정하고, 가능하면 TRIPPED 이벤트에 원인 `cell_id` 를 넣어 달라. 정해지면 `TRIP_REASONS` 만 갱신한다 |
-| 4 | `GET /runs/{id}/timeline` 응답 형태 | `{ run_id, items: [{ kind: "event", ...FaultEvent(payload 제외) }] }`, 시간순 | `src/mocks/handlers/rest.js` | 4.4 에 설명만 있고 응답 예시가 없다 | 목업 형태 유지 + `kind` enum `event` / `ai_prediction`. 정렬 기준 시각 필드를 종류와 무관하게 하나로 통일 |
+| 4 | `GET /runs/{id}/timeline` 응답 형태 | 목업: `{ run_id, items: [{ kind: "event", ...FaultEvent(payload 제외) }] }`, 시간순. **실제 Gateway(develop): `{ run_id, total, items: [{ type: "event"\|"ai_prediction"\|"ai_result", id, timestamp_utc, data: {…} }] }`.** 화면은 둘 다 받는다(`src/api/cells.js` `normalizeTimelineItem`) | `src/mocks/handlers/rest.js`, `src/api/cells.js` | 4.4 에 설명만 있고 응답 예시가 없다 | Gateway 형태로 확정(종류와 무관하게 `timestamp_utc` 하나, 종류별 필드는 `data`) → 확정되면 목업을 맞춘다 |
 | 5 | telemetry `resolution=raw` 일 때 `agg` | `null` | `src/mocks/handlers/rest.js` | 4.3 이 "agg 는 resolution 이 raw 가 아닐 때만" 이라고만 하고 raw 일 때 응답값을 정하지 않았다 | `null` |
 | 6 | 묶음(1s 이상) 집계의 `voltage_quality` | 과반이 `VALID` 면 `VALID`, 아니면 가장 많이 나온 비정상 값 | `src/mocks/handlers/rest.js` | 4.3 의 `agg` 는 측정값 집계만 정의하고 품질 필드 집계 규칙이 없다 | 과반 규칙. "하나라도 비정상이면 비정상" 이면 짧은 불량 구간 때문에 긴 묶음이 전부 비정상이 된다 |
 | 7 | telemetry `cell=N` 응답 형태 | 셀별 배열 필드가 같은 이름의 **단일값**이 되고, 최상위에 `"cell": N`. 팩 단위 필드는 그대로 | `src/mocks/handlers/rest.js` | 4.3 이 "특정 셀만 (1~4). 해당 셀 필드만 반환" 이라고만 하고 형태가 없다 | 목업 형태(단일값 + 최상위 `cell`). 대안: 길이 4 배열 유지 + 다른 셀 `null`. 같은 필드가 파라미터에 따라 배열/단일값으로 바뀌는 게 싫다면 대안으로 (아래 예시 참고) |
