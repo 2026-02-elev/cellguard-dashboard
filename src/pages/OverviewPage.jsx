@@ -4,7 +4,7 @@ import { normalizeCells } from "../hooks/useCellData";
 import { judgeCells, lastOkSample, qualityText, tripInfo, tripText } from "../hooks/cellStatus";
 import TimeSeriesChart from "../components/TimeSeriesChart";
 import LiveStatus from "../components/LiveStatus";
-import { timeText } from "../hooks/aiEvents";
+import { FAULT_LABELS, timeText } from "../hooks/aiEvents";
 
 const STATUS_BORDER = {
   normal: "border-green-500",
@@ -31,6 +31,13 @@ export default function OverviewPage({ deviceId, runId, alerts = [] }) {
     if (!latest) return [];
     return judgeCells(normalizeCells(latest), { trip });
   }, [latest, trip]);
+
+  // AI 차단 중이면 원인 셀 카드를 빨갛게 (샘플 시각 기준 5분 안의 AI 차단 알림)
+  const cut = useMemo(() => {
+    if (!trip || !latest?.timestamp_utc) return null;
+    const t = Date.parse(latest.timestamp_utc);
+    return alerts.find((a) => a.kind === "cutoff" && t - Date.parse(a.at) < 300000) ?? null;
+  }, [trip, latest, alerts]);
 
   return (
     <div className="p-6">
@@ -59,10 +66,13 @@ export default function OverviewPage({ deviceId, runId, alerts = [] }) {
             <div
               key={c.cellId}
               data-cell={c.cellId} data-status={c.status ?? "unknown"}
-              className={`p-4 rounded bg-white border-l-4 ${STATUS_BORDER[c.status] ?? STATUS_BORDER.unknown} ${
-                c.tripped ? "border-2 border-red-500" : ""}`}
+              className={`p-4 rounded border-l-4 ${STATUS_BORDER[c.status] ?? STATUS_BORDER.unknown} ${
+                c.tripped ? "border-2 border-red-500" : ""} ${cut?.cell === c.cellId ? "bg-red-50 border-4 border-red-600" : "bg-white"}`}
             >
               <div className="font-semibold">Cell {c.cellId}</div>
+              {cut?.cell === c.cellId && (
+                <div className="text-sm font-bold text-red-700">AI 차단 원인 — {FAULT_LABELS[cut.faultType] ?? cut.faultType}</div>
+              )}
               <div className="text-sm text-slate-600">{fmt(c.voltage)} V</div>
               <div className="text-sm text-slate-600">{fmt(c.temperature, 1)} °C</div>
 

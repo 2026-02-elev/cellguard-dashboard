@@ -140,8 +140,15 @@ export function judgeCells(cells, { trip = null, th = THRESHOLDS } = {}) {
   return judged;
 }
 
+/**
+ * 측정값이 있는 샘플인가. REST 응답은 record_status 로 결측 슬롯을 표시하지만,
+ * 실시간(WS) 샘플은 엣지가 보낸 그대로라 record_status 가 없다 — 없으면 정상 샘플로 본다.
+ * (예전에는 "OK" 만 받아서 WS 로 온 TRIPPED 샘플을 모두 버렸고, 개요 차단 배너가 뜨지 않았다)
+ */
+export const isOkSample = (s) => s != null && (s.record_status == null || s.record_status === "OK");
+
 /** series(시각순)에서 마지막 OK 샘플. 결측 슬롯 1초 때문에 TRIPPED 배너가 깜빡이지 않게 쓴다 */
 export function lastOkSample(series) {
-  for (let i = series.length - 1; i >= 0; i -= 1) if (series[i]?.record_status === "OK") return series[i];
+  for (let i = series.length - 1; i >= 0; i -= 1) if (isOkSample(series[i])) return series[i];
   return null;
 }
