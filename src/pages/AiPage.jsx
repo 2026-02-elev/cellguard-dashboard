@@ -226,12 +226,12 @@ export default function AiPage({ deviceId, liveCount }) {
                     <td className="text-slate-600" title={p.version ?? ""}>{modelLabel(p.model)} {shortVersion(p.version, p.model) ?? ""}</td>
                     <td className="text-slate-600">{STAGE_LABELS[p.stage] ?? p.stage ?? "--"}</td>
                     <td>{p.cell ?? "--"}</td>
-                    <td>{FAULT_LABELS[p.faultType] || p.faultType || "--"}</td>
+                    <td>{p.faultType && p.faultType !== "NONE" ? (FAULT_LABELS[p.faultType] || p.faultType) : "--"}</td>
                     <td className="text-slate-600">
                       {fmtScore(p.score)}
                       {p.probability != null && <span className="text-xs text-slate-400"> · 확률 {(p.probability * 100).toFixed(1)}%</span>}
                     </td>
-                    <td className={MATCH_COLOR[p.match] ?? "text-slate-500"}>{MATCH_LABELS[p.match] ?? "--"}</td>
+                    <td className={p.isAnomaly ? (MATCH_COLOR[p.match] ?? "text-slate-500") : "text-slate-400"}>{p.isAnomaly ? (MATCH_LABELS[p.match] ?? "--") : "--"}</td>
                     <td>{p.protection ? <span className="text-xs px-2 py-0.5 rounded bg-red-100 text-red-700">요청</span> : "--"}</td>
                   </tr>
                 ))}

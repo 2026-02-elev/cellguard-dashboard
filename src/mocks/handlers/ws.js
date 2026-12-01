@@ -10,8 +10,9 @@ import { ws } from "msw/ws";
 import { wsUrl } from "../../api/wsUrl";
 import { DEVICE_ID, RUN_ID, mockEvents, syncToNow } from "../../api/mockData";
 import { scenario } from "../scenarios";
+import { currentPrediction } from "../serverMock";
 
-const TOPICS = ["telemetry", "events", "ai"];
+const TOPICS = ["telemetry", "events", "ai", "device_status"];
 const wsOptions = scenario.ws ?? {};
 let outageUntil = 0;   // drop-connection: 이 시각까지 새 연결을 거부
 
@@ -32,6 +33,8 @@ export const wsHandlers = [
     let filter = {};
     let sent = 0;
     let eventCursor = mockEvents.length;
+    let lastPredId = null;
+    let statusTick = 0;
 
     const matches = () =>
       (!filter.device_id || filter.device_id === DEVICE_ID) &&
@@ -50,6 +53,17 @@ export const wsHandlers = [
         for (; eventCursor < mockEvents.length; eventCursor++) client.send(frame("event", mockEvents[eventCursor]));
       }
       eventCursor = mockEvents.length;
+      if (topics.has("ai")) {   // 분이 바뀔 때마다 엣지 AI 판정 1건 (ai_prediction_v1 그대로)
+        const p = currentPrediction();
+        if (p.prediction_id !== lastPredId) {
+          if (lastPredId) client.send(frame("ai_prediction", p));
+          lastPredId = p.prediction_id;
+        }
+      }
+      if (topics.has("device_status") && statusTick++ % 15 === 0) {   // 15초마다 연결 상태
+        const s = samples[samples.length - 1];
+        client.send(frame("device_status", { device_id: DEVICE_ID, online: true, last_seen_at: s?.timestamp_utc ?? new Date().toISOString() }));
+      }
 
       if (wsOptions.dropAfterMessages != null && sent >= wsOptions.dropAfterMessages) {
         outageUntil = Date.now() + (wsOptions.outageMs ?? 0);

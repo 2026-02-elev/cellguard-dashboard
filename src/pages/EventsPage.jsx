@@ -134,7 +134,7 @@ function TimelineRow({ item }) {
     badge = { text: "엣지 AI", cls: "bg-indigo-100 text-indigo-700" };
     const score = typeof p.score === "number" ? ` (점수 ${p.score.toFixed(3)})` : "";
     text = `${p.isAnomaly ? "이상 판정" : "정상 판정"}${score}`
-      + `${p.faultType ? ` · 추정 ${FAULT_LABELS[p.faultType] ?? p.faultType}` : ""}`
+      + `${p.faultType && p.faultType !== "NONE" ? ` · 추정 ${FAULT_LABELS[p.faultType] ?? p.faultType}` : ""}`
       + `${p.cell != null ? ` · 셀 ${p.cell}` : ""}`
       + `${p.stage ? ` · ${STAGE_LABELS[p.stage] ?? p.stage}` : ""}`
       + `${p.protection ? " · 차단 요청" : ""}`
@@ -368,7 +368,7 @@ function SelfTestDetail({ hash }) {
 
 function fmtVal(x) {
   if (x == null) return "--";
-  if (typeof x === "number") return Number.isInteger(x) ? String(x) : x.toFixed(4);
+  if (typeof x === "number") return String(Number(x.toFixed(4)));
   if (typeof x === "object") {
     try { return JSON.stringify(x); } catch { return String(x); }
   }

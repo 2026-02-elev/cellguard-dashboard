@@ -18,6 +18,9 @@ import {
   DEVICE_ID, PACK_ID, RUN_ID, mockDevice, mockEvents, getMockRun, syncToNow,
 } from "../../api/mockData";
 import { scenario } from "../scenarios";
+import {
+  mockAnomalies, mockHealthReports, mockMlops, mockModels, mockOtaDeployments, mockOtaTarget, mockPredictions, mockSystemMetrics,
+} from "../serverMock";
 
 const restOptions = scenario.rest ?? {};
 const MOCK_ERROR_BODY = { error: { code: "INTERNAL_ERROR", message: "검증용 목업 오류입니다." } };
@@ -415,7 +418,7 @@ function mockAiResults() {
       source: ["measured", "synthetic"],
       estimated_at: analyzed_at,
       cell: i + 1,
-      basis: "charge_discharge_segments",
+      basis: "absolute",   // MLOps degradation.py: 절대 정전용량이 있으면 첫 구간 대비
       latest: points[points.length - 1],
       n_points: points.length,
       points,
@@ -544,16 +547,17 @@ export const restHandlers = [
   // 4.4 이벤트
   http.get(`${API}/events`, route(({ request }) => HttpResponse.json(events(query(request))))),
 
-  // [v0.1 미정의 — 팀 확인 필요] timeline 응답 형태. v0.1 은 "이벤트와 AI 판정을 시간순으로 합쳐" 라고만 한다.
-  // 임시: { run_id, items: [{ kind: "event", ...FaultEvent(payload 제외) }] }. AI 판정이 생기면 kind: "ai_prediction".
+  // timeline — 실제 Gateway 형태 { run_id, total, items: [{ type, id, timestamp_utc, data }] } (eventRepository.getRunTimeline)
   http.get(`${API}/runs/:runId/timeline`, route(({ params }) => {
     assertRun(params.runId);
     syncToNow();
-    const items = mockEvents
+    const events = mockEvents
       .filter((e) => e.run_id === params.runId)
-      .sort(byTime)
-      .map((e) => ({ kind: "event", ...withoutPayload(e) }));
-    return HttpResponse.json({ run_id: params.runId, items });
+      .map((e) => ({ type: "event", id: e.event_id, timestamp_utc: e.occurred_at, data: withoutPayload(e) }));
+    const preds = mockPredictions({ minutes: 120, limit: 1000 })
+      .map((p) => ({ type: "ai_prediction", id: p.prediction_id, timestamp_utc: p.predicted_at, data: p }));
+    const items = [...events, ...preds].sort((a, b) => Date.parse(a.timestamp_utc) - Date.parse(b.timestamp_utc));
+    return HttpResponse.json({ run_id: params.runId, total: items.length, items });
   })),
 
   // 4.6 서버 AI 결과 — 팩·셀별 최신 1건씩
@@ -568,4 +572,65 @@ export const restHandlers = [
     const items = mockAiResults().rul;
     return HttpResponse.json({ device_id: DEVICE_ID, count: items.length, items });
   })),
+
+  // ⑥ 오토인코더 의심 구간 — { run_id, available, result }
+  http.get(`${API}/runs/:runId/anomalies`, route(({ params }) => {
+    assertRun(params.runId);
+    return HttpResponse.json(mockAnomalies(params.runId));
+  })),
+
+  // 엣지 AI 판정 (계약 B) — 최신순
+  http.get(`${API}/devices/:deviceId/ai-predictions`, route(({ params, request }) => {
+    assertDevice(params.deviceId);
+    const q = query(request);
+    const limit = parseInt10(q, "limit", { def: 100, min: 1, max: 1000 });
+    let items = mockPredictions({ minutes: 240, limit: 1000, includePayload: parseBool(q, "include_payload", false) });
+    if (q.get("model_name")) items = items.filter((p) => p.model_name === q.get("model_name"));
+    if (q.get("is_anomaly")) items = items.filter((p) => String(p.is_anomaly) === q.get("is_anomaly"));
+    return HttpResponse.json({ total: items.length, has_more: items.length > limit, items: items.slice(0, limit) });
+  })),
+
+  // 자가진단 (selftest_report_v1)
+  http.get(`${API}/devices/:deviceId/health-reports`, route(({ params, request }) => {
+    assertDevice(params.deviceId);
+    const r = query(request).get("result");
+    const items = mockHealthReports().filter((h) => !r || h.result === r).map(withoutPayload);
+    return HttpResponse.json({ total: items.length, has_more: false, items });
+  })),
+  http.get(`${API}/runs/:runId/health-reports`, route(({ params, request }) => {
+    assertRun(params.runId);
+    const r = query(request).get("result");
+    const items = mockHealthReports().filter((h) => h.run_id === params.runId && (!r || h.result === r))
+      .map(withoutPayload);
+    return HttpResponse.json({ total: items.length, has_more: false, items });
+  })),
+  http.get(`${API}/health-reports/:hash`, route(({ params }) => {
+    const h = mockHealthReports().find((x) => x.report_hash === params.hash);
+    if (!h) throw notFound("report_hash", params.hash);
+    return HttpResponse.json(h);
+  })),
+
+  // 운영 지표 (계약 G)
+  http.get(`${API}/system/metrics`, () => HttpResponse.json(mockSystemMetrics())),
+
+  // 모델 레지스트리 · OTA (계약 A)
+  http.get(`${API}/models`, () => HttpResponse.json(mockModels())),
+  http.get(`${API}/devices/:deviceId/ota/deployments`, route(({ params }) => {
+    assertDevice(params.deviceId);
+    return HttpResponse.json(mockOtaDeployments());
+  })),
+  http.get(`${API}/ota/targets/:model`, route(({ params, request }) => {
+    const t = mockOtaTarget(params.model, query(request).get("current_version"));
+    if (!t) throw notFound("model_name", params.model);   // 배포 대상 없음
+    return HttpResponse.json(t);
+  })),
+
+  // MLOps 프록시 (/mlops/*) — train/jobs 는 503 으로 일부 기능이 꺼진 상황을 보인다
+  http.get(`${API}/mlops/*`, ({ request }) => {
+    const path = new URL(request.url).pathname.split("/mlops/")[1];
+    const body = mockMlops(path);
+    return body
+      ? HttpResponse.json(body)
+      : HttpResponse.json({ error: { code: "UPSTREAM_UNAVAILABLE", message: "MLOps 서버에 연결할 수 없습니다. (목업)" } }, { status: 503 });
+  }),
 ];
