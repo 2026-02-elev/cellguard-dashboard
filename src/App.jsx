@@ -6,6 +6,7 @@ import AiPage from "./pages/AiPage";
 import ModelsPage from "./pages/ModelsPage";
 import EventsPage from "./pages/EventsPage";
 import TrendPage from "./pages/TrendPage";
+import SystemPage from "./pages/SystemPage";
 import AlertToaster from "./components/AlertToaster";
 import FaultFlash from "./components/FaultFlash";
 import DeviceHealthBadge from "./components/DeviceHealthBadge";
@@ -49,6 +50,7 @@ const TABS = [
   ["trend", "열화·수명"],
   ["models", "모델·OTA"],
   ["control", "제어"],
+  ["system", "시스템"],
 ];
 
 // react-router 를 쓴다면 Routes 로 바꾸세요. 여기서는 의존성 없이 탭 전환.
@@ -108,7 +110,9 @@ function Dashboard({ authOff = false }) {
         )}
       </nav>
 
-      {!runId ? (
+      {tab === "system" ? (
+        <SystemPage />
+      ) : !runId ? (
         <p className="p-6 text-sm text-slate-500">
           {error ? `장비·실험을 불러오지 못했습니다: ${error} (30초마다 다시 시도합니다)` : "장비·실험을 불러오는 중…"}
         </p>
@@ -119,11 +123,11 @@ function Dashboard({ authOff = false }) {
       ) : tab === "ai" ? (
         <AiPage deviceId={deviceId} liveCount={alerts.length} />
       ) : tab === "models" ? (
-        <ModelsPage deviceId={deviceId} />
+        <ModelsPage deviceId={deviceId} runId={runId} />
       ) : tab === "events" ? (
         <EventsPage deviceId={deviceId} runId={runId} />
       ) : tab === "trend" ? (
-        <TrendPage deviceId={deviceId} />
+        <TrendPage deviceId={deviceId} runId={runId} />
       ) : (
         <CellDetailPage deviceId={deviceId} runId={runId} />
       )}
