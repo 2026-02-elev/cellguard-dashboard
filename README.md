@@ -72,6 +72,9 @@ Gateway 를 로컬에서 띄우는 법(`develop` 브랜치): `.env.example` → 
 | **로그인** (미구현 결정 — 목업 전용) | **로그인은 미구현으로 팀 결정(2026-11-25).** 목업·발표 백업 모드(`VITE_AUTH_MODE=on`)에서만 목업 로그인으로 보인다. 관리자 로그인. 토큰이 없으면 이 화면만 보이고, 개요·셀 상태는 렌더되지 않는다(소켓·폴링도 시작 안 함). 로그아웃·만료(`expires_at`)·토큰 삭제·API 401 이면 이 화면으로 돌아온다. `VITE_AUTH_MODE=off`(개발 전용)면 건너뛴다. |
 | **개요** | 진입 시 REST(`/runs/{id}/telemetry`)로 최근 5분을 채우고(백필), 이후 WebSocket(`/api/v1/ws`)으로 1초마다 이어 붙여 셀 4개의 전압·온도·품질 카드와 실시간 전압 그래프(x축 `-5분 … 지금`)를 그린다. 수신이 5초 끊기면 "데이터 수신 중단" 배너, 소켓이 끊기면 지수 백오프로 재연결하고 재연결 시 백필을 다시 불러 끊긴 구간을 채운다. `VITE_WS_MODE=poll` 이면 WS 대신 2초마다 REST 로 같은 5분을 받아 병합한다. |
 | **셀 상태** | REST 로 run 요약(`/runs/{id}/summary`)·run 상세(`/runs/{id}`)·최근 시계열을 10초마다 받아 요약 카드 4개, 셀별 상태 배지를 그린다. 전압 추이 그래프는 기간별로 따로 받는다(10m=`1s`, 1h=`10s`, 6h=`1m`, 24h=`5m`, x축은 KST 시각). |
+| **AI 판정** | 엣지(Pi) AI 의 탐지·차단 이력. `GET /events?event_type=OBSERVABLE,TRIPPED&include_payload=true` 로 받아, `OBSERVABLE`(`details.source=edge_ai`)은 AI 탐지, `TRIPPED`(`details.cause=AI_CUTOFF`)는 AI 판정 배터리 차단, 나머지 `TRIPPED` 는 펌웨어 보호 차단으로 나눈다. 24시간 KPI, 최근 AI 차단(모델·주입 고장·탐지 지연), 이력 표(밸런싱 방전 신호는 기본으로 숨김). |
+| **모델·OTA** | 엣지에 설치된 모델 버전(진단 `SERVICE_START`·`OTA_CHECK`·`OTA_RESULT` 의 `versions`), 엣지가 보고한 OTA 적용 이력(`OTA_RESULT`), 서버 레지스트리(`/models`)·OTA 배포 결과(`/devices/{id}/ota/deployments`). 뒤의 둘은 MLOps → Gateway 연동 뒤 채워진다. |
+| **실시간 알림** (모든 탭) | `useFaultAlerts` 가 WS `events` 토픽을 따로 구독한다. AI 탐지는 노란 토스트(15초 뒤 닫힘), AI 차단·펌웨어 차단은 빨간 토스트(누를 때까지)와 알림음. 탭의 "AI 판정" 옆에 읽지 않은 수. 재연결 때는 REST 로 놓친 이벤트를 채운다. `VITE_WS_MODE=poll` 이면 3초 REST 폴링. |
 
 ### 파일 역할
 
@@ -79,8 +82,10 @@ Gateway 를 로컬에서 띄우는 법(`develop` 브랜치): `.env.example` → 
 |---|---|
 | `src/main.jsx` | `VITE_USE_MOCK` 이 `true`(전부 목업) 또는 `auth`(로그인만 목업)일 때만 MSW 워커를 켠 뒤 렌더한다 |
 | `src/hooks/useActiveRun.js` | 화면이 볼 장비·run 을 서버에서 고른다 (고정 ID 없음) |
-| `src/App.jsx` | 세션이 없으면 로그인 화면, 있으면 탭 전환(개요 / 셀 상태) + 계정명·로그아웃. `VITE_AUTH_MODE=off`(개발 전용)면 로그인 우회. `deviceId`·`runId` 는 `useActiveRun` 이 서버에서 고른다 |
+| `src/App.jsx` | 세션이 없으면 로그인 화면, 있으면 탭 전환(개요 / 셀 상태 / AI 판정 / 모델·OTA / 제어) + 실시간 알림 + 계정명·로그아웃. `VITE_AUTH_MODE=off`(개발 전용)면 로그인 우회. `deviceId`·`runId` 는 `useActiveRun` 이 서버에서 고른다 |
 | `src/pages/LoginPage.jsx` · `OverviewPage.jsx` · `CellDetailPage.jsx` | 세 화면 |
+| `src/pages/AiPage.jsx` · `ModelsPage.jsx` · `src/api/ai.js` | AI 판정 · 모델·OTA 화면과 그 REST 경로 |
+| `src/hooks/useFaultAlerts.js` · `aiEvents.js` · `src/components/AlertToaster.jsx` | 실시간 AI 탐지·차단 알림 (WS `events` 구독, 이벤트 분류·문구, 토스트) |
 | `src/auth/session.js` · `useSession.js` | 토큰 저장소(메모리 + `localStorage.cg_token` / `cg_token_expires_at`). 1초마다 만료·삭제 확인 |
 | `src/components/TimeSeriesChart.jsx` · `chartScale.js` | 두 화면 공용 시계열 차트. x축(상대/KST 절대)·y축 눈금·결측 구간 끊기는 `chartScale.js` 한 곳에 있다 |
 | `src/hooks/useRealtimeTelemetry.js` | 개요 창 WS 구독·재연결·수신 중단 판정, 진입 시 REST 백필. `VITE_WS_MODE=poll` 이면 2초 REST 폴링 |
