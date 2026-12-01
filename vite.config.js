@@ -27,7 +27,8 @@ export default defineConfig(({ mode }) => ({
   server: {
     proxy: {
       '/api': {
-        target: 'http://localhost:3000',
+        // 로컬 Gateway 가 기본. 서버 Gateway 로 붙여 볼 때: VITE_PROXY_TARGET=https://cellguard.misakachan.moe npm run dev
+        target: process.env.VITE_PROXY_TARGET ?? 'http://localhost:3000',
         changeOrigin: true,
         ws: true,   // 실제 Gateway 의 /api/v1/ws 도 개발 서버를 거쳐 간다
       },

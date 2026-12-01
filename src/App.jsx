@@ -2,6 +2,10 @@ import { useEffect, useState } from "react";
 import OverviewPage from "./pages/OverviewPage";
 import CellDetailPage from "./pages/CellDetailPage";
 import ControlPage from "./pages/ControlPage";
+import AiPage from "./pages/AiPage";
+import ModelsPage from "./pages/ModelsPage";
+import AlertToaster from "./components/AlertToaster";
+import { useFaultAlerts } from "./hooks/useFaultAlerts";
 import LoginPage from "./pages/LoginPage";
 import { useSession } from "./auth/useSession";
 import { clearSession } from "./auth/session";
@@ -34,6 +38,14 @@ async function onLogout() {
   clearSession();
 }
 
+const TABS = [
+  ["overview", "개요"],
+  ["cells", "셀 상태"],
+  ["ai", "AI 판정"],
+  ["models", "모델·OTA"],
+  ["control", "제어"],
+];
+
 // react-router 를 쓴다면 Routes 로 바꾸세요. 여기서는 의존성 없이 탭 전환.
 function Dashboard({ authOff = false }) {
   const [tab, setTab] = useState("overview");
@@ -49,31 +61,27 @@ function Dashboard({ authOff = false }) {
   }, [authOff]);
   // 장비·run 은 서버에서 고른다(온라인 장비의 가장 최근 run). 선택 UI(명세서 7장 장비 드롭다운 등)가 생기면 바꾼다
   const { deviceId, runId, error } = useActiveRun();
+  // 엣지 AI 고장 탐지·차단 실시간 알림 — 어느 탭에 있든 뜬다
+  const { alerts, toasts, unread, dismiss, markRead } = useFaultAlerts(deviceId);
+  const openAi = () => setTab("ai");
+  useEffect(() => { if (tab === "ai") markRead(); }, [tab, unread, markRead]);
 
   return (
     <div className="min-h-screen bg-slate-100">
+      <AlertToaster toasts={toasts} onDismiss={dismiss} onOpen={openAi} />
       <nav className="bg-white border-b border-slate-200 px-6 py-3 flex gap-4 items-center">
-        <button
-          onClick={() => setTab("overview")}
-          className={`text-sm px-3 py-1 rounded ${
-            tab === "overview" ? "bg-slate-800 text-white" : "text-slate-600"}`}
-        >
-          개요
-        </button>
-        <button
-          onClick={() => setTab("cells")}
-          className={`text-sm px-3 py-1 rounded ${
-            tab === "cells" ? "bg-slate-800 text-white" : "text-slate-600"}`}
-        >
-          셀 상태
-        </button>
-        <button
-          onClick={() => setTab("control")}
-          className={`text-sm px-3 py-1 rounded ${
-            tab === "control" ? "bg-slate-800 text-white" : "text-slate-600"}`}
-        >
-          제어
-        </button>
+        {TABS.map(([id, label]) => (
+          <button
+            key={id}
+            onClick={() => setTab(id)}
+            className={`text-sm px-3 py-1 rounded ${tab === id ? "bg-slate-800 text-white" : "text-slate-600"}`}
+          >
+            {label}
+            {id === "ai" && unread > 0 && (
+              <span className="ml-1.5 text-xs px-1.5 rounded-full bg-red-600 text-white">{unread}</span>
+            )}
+          </button>
+        ))}
         <span className="ml-auto text-xs text-slate-400">
           {deviceId ? `${deviceId} / ${runId}` : "장비 확인 중…"}
         </span>
@@ -99,6 +107,10 @@ function Dashboard({ authOff = false }) {
         <OverviewPage deviceId={deviceId} runId={runId} />
       ) : tab === "control" ? (
         <ControlPage deviceId={deviceId} runId={runId} />
+      ) : tab === "ai" ? (
+        <AiPage deviceId={deviceId} liveCount={alerts.length} />
+      ) : tab === "models" ? (
+        <ModelsPage deviceId={deviceId} />
       ) : (
         <CellDetailPage deviceId={deviceId} runId={runId} />
       )}
