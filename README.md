@@ -1,44 +1,45 @@
 # CellGuard Dashboard
 
-## 현재 상태 요약 (팀 공유용, 2026-11-25 기준)
+## 현재 상태 요약 (팀 공유용, 2026-12-01 기준)
 
-대시보드는 **API 명세서 v0.1(확정)** 을 그대로 흉내 내는 MSW 목업 위에서 개발해 왔고, 2026-11-25 부터
-**실제 API Gateway(`develop`)에도 붙는다** — REST 와 WebSocket(`/api/v1/ws`, Gateway PR #10) 모두.
-**로그인은 미구현으로 팀 결정(2026-11-25)** — Gateway 에 붙을 때는 로그인 화면을 **개발용 우회**로 건너뛴다 → 아래 "실행 모드".
+대시보드는 **실제 API Gateway** 에 붙는다 — REST 와 WebSocket(`/api/v1/ws`) 모두.
+**로그인은 Gateway 의 관리자 JWT 로 동작한다**(계약 F, 2026-12-01). 운영 빌드에는 목업(MSW)·목업 계정이 들어가지 않는다.
+MSW 목업은 **개발 서버(`vite dev`)에서만** 켤 수 있다(Gateway 없이 화면 개발·발표 백업).
 WS 가 안 될 때를 위한 **REST 폴링 폴백**(v0.1 6.1)도 남겨 두었다.
-화면 코드는 진짜 API 만 부르고, 목업은 브라우저 안에서 그 요청을 가로챈다.
 Gateway 쪽에 요청할 명세 위반·미구현 목록은 [`docs/gateway-requests.md`](docs/gateway-requests.md).
 
 ### 실행 모드 (`.env`)
 
 값 4개의 조합으로 모드를 고른다. `.env.development`(커밋됨)는 **목업** 모드로 두고,
 다른 모드는 `.env.development.local`(커밋 안 됨, `*.local`)에 바꿀 값만 적어 덮어쓴다. 값을 바꾸면 Vite 가 개발 서버를 자동으로 다시 시작한다.
+**목업·로그인 우회는 개발 서버 전용이다** — `main.jsx`·`App.jsx` 조건이 `import.meta.env.DEV && …` 라서 운영 빌드에서는 값과 무관하게 꺼진다.
 
 | 모드 | `VITE_USE_MOCK` | `VITE_WS_MODE` | `VITE_AUTH_MODE` | 언제 |
 |---|---|---|---|---|
-| **목업** (지금까지, 기본값) | `true` | `ws` | `on` | Gateway 없이 화면 개발 |
-| **Gateway 연결** | `false` | `ws` | `off` | Gateway(`develop`, PR #10 이후)에 붙을 때. 로그인은 미구현으로 결정이라 `off` 고정 |
-| ↳ 폴백: WS 장애 시 | `false` | `poll` | `off` | Gateway WS 가 안 될 때만 (v0.1 6.1 폴링 대비책). 아래 "폴링 폴백" |
-| **발표 백업** | `true` | `ws` | `on` | 발표 때 Gateway·네트워크가 안 될 때. 목업 시나리오(`?mock_scenario=cell3-degrading-fast` 등)로 시연 |
+| **목업** (개발 서버 기본값) | `true` | `ws` | `on` | Gateway 없이 화면 개발. 로그인도 목업 |
+| **Gateway 연결** | `false` | `ws` | `on` | Gateway 에 붙을 때. Gateway 관리자 계정으로 로그인(`/auth/login`) |
+| ↳ 로그인 생략 | `false` | `ws` | `off` | Gateway 를 `AUTH_REQUIRED=false` 로 띄운 로컬 개발에서만 |
+| ↳ 폴백: WS 장애 시 | `false` | `poll` | `on` | Gateway WS 가 안 될 때만 (v0.1 6.1 폴링 대비책). 아래 "폴링 폴백" |
+| **발표 백업** | `true` | `ws` | `on` | 발표 때 Gateway·네트워크가 안 될 때 `npm run dev` 로. 목업 시나리오(`?mock_scenario=cell3-degrading-fast` 등)로 시연 |
+| **운영 빌드** (Dockerfile) | `false` 고정 | `ws` | — | `npm run build && npm run check:dist`. 목업·우회 코드는 번들에서 빠지고 `check:dist` 가 남은 흔적을 검사한다 |
 
-공통: `VITE_API_BASE_URL=/api/v1` — Vite 프록시(`vite.config.js`: `/api` → `http://localhost:3000`)를 거쳐
+공통: `VITE_API_BASE_URL=/api/v1` — Vite 프록시(`vite.config.js`: `/api` → `http://localhost:3000`, `ws: true`)를 거쳐
 같은 origin 으로 보낸다(**CORS 우회.** Gateway 에 CORS 설정이 없다). 목업도 이 상대 경로를 그대로 가로챈다.
-WS 주소는 `VITE_WS_URL=ws://localhost:3000/api/v1/ws` 로 직접 붙는다(WebSocket 은 CORS 대상이 아님).
+`VITE_WS_URL` 을 비우면 `/api/v1` 에서 추론해 같은 호스트의 `/api/v1/ws` 로 붙는다(운영은 nginx 가 Gateway 로 넘긴다).
 
 Gateway 연결 예 (`.env.development.local`):
 
 ```
 VITE_USE_MOCK=false
 VITE_WS_MODE=ws
-VITE_AUTH_MODE=off
+VITE_AUTH_MODE=on
 ```
 
 WS 가 안 되면 `VITE_WS_MODE=poll` 한 줄만 바꾼다.
 
-Gateway 를 로컬에서 띄우는 법(`develop` 브랜치): `.env.example` → `.env` 복사 후 값 채우기 → `docker compose up -d`
-(PostgreSQL 5433 · InfluxDB 8086 · Mosquitto 1883) → `npm ci` → `node server.js`(포트 3000) →
-데이터는 `DEVICE_ID=cellguard-001 PACK_ID=pack-01 RUN_ID=run-20261118-001 node scripts/mockHardware_v2.js`
-(대시보드의 고정 `deviceId`·`runId` 와 맞춘다). `.env` 가 없으면 Gateway 가 바로 죽는다.
+Gateway 를 로컬에서 띄우는 법: `.env.example` → `.env` 복사 후 값 채우기(`JWT_SECRET` 포함) → `docker compose up -d`
+(PostgreSQL 5433 · InfluxDB 8086 · Mosquitto 1883) → `npm ci` → `node scripts/create-admin.js`(관리자 계정) → `node server.js`(포트 3000) →
+데이터는 `DEVICE_ID=cellguard-001 PACK_ID=pack-01 RUN_ID=run-20261118-001 node scripts/mockHardware_v2.js`.
 
 #### 폴링 폴백 — `VITE_WS_MODE=poll` (v0.1 6.1 "폴링 대비책")
 
@@ -55,83 +56,69 @@ Gateway 를 로컬에서 띄우는 법(`develop` 브랜치): `.env.example` → 
 - 배지는 "실시간 연결됨" 대신 **"REST 폴링 (2초)"**, 폴링이 실패하면 "연결 끊김".
 - WS 가 복구되면 `VITE_WS_MODE=ws` 로 되돌린다. 두 모드는 같은 훅·같은 `mergeSeries` 를 쓰므로 화면 코드는 그대로다.
 
-#### 로그인 우회 — `VITE_AUTH_MODE=off` (개발 전용)
+#### 로그인 — Gateway 관리자 JWT (계약 F)
 
-**로그인은 미구현으로 팀 결정**(2026-11-25, v0.1 8장 #2 "1차 미적용"). Gateway 에 `/auth/*` 가 없으므로 Gateway 에 붙을 때는 로그인 화면을 건너뛴다.
-로그인 관련 코드(`LoginPage.jsx`, `src/auth/*`, `src/api/auth.js`, 목업 `src/mocks/handlers/auth.js`)는 지우지 않고 남겨 두었다 — 목업·발표 백업 모드(`on`)에서는 목업 로그인으로 그대로 보인다.
-
-- 토큰이 없어도 대시보드를 바로 보여 준다. `/auth/me` 를 부르지 않는다.
-- 계정명 자리에 **"개발 모드 (인증 꺼짐)"** 표시, 로그아웃 버튼은 숨긴다.
-- **개발 서버에서만 동작한다.** `App.jsx` 의 조건이 `import.meta.env.DEV && VITE_AUTH_MODE === "off"` 라서 프로덕션 빌드에서는 값과 무관하게 항상 꺼진다.
-- **인증을 도입하기로 하면** `VITE_AUTH_MODE=on` 으로 되돌린다. 지금은 계획이 없다.
+- `POST /api/v1/auth/login` `{ username, password }` → `{ access_token, token_type: "Bearer", user }` (12시간 JWT).
+  만료 시각은 JWT `exp` 에서 읽는다. 토큰·사용자는 `localStorage`(`cg_token`, `cg_token_expires_at`, `cg_user`).
+- REST 는 `Authorization: Bearer <token>`, WS 는 `/api/v1/ws?token=<token>`.
+- **401 이면 세션을 지우고 로그인 화면으로** 돌아간다(로그인·로그아웃 요청 자체는 예외). WS 가 인증 오류 코드(1008 / 4401 / 4001)로 닫히면
+  `/auth/me` 로 토큰을 확인하고, 401 이면 같은 경로로 로그아웃된다.
+- 새로고침·첫 진입 때 `GET /auth/me` 로 토큰을 확인한다. 로그아웃은 `POST /auth/logout` 을 부른 뒤(실패해도) 세션을 지운다.
+- 로그인 실패 문구: 401 "아이디 또는 비밀번호", 429 "시도가 너무 많음", 네트워크 오류는 서버 연결 안내.
+- **`VITE_AUTH_MODE=off`(개발 전용):** 토큰 없이 바로 대시보드. `/auth/me` 를 부르지 않고 "개발 모드 (인증 꺼짐)" 표시.
+  Gateway 가 인증을 요구하면 API 가 401 을 주므로 `AUTH_REQUIRED=false` 로 띄운 로컬 Gateway 에서만 쓴다.
+- 비밀번호 해시·JWT 서명 키는 Gateway 비밀 설정에만 있다. 프론트(`VITE_*`)에는 두지 않는다.
 
 ### 화면
 
 | 화면 | 하는 일 |
 |---|---|
-| **로그인** (미구현 결정 — 목업 전용) | **로그인은 미구현으로 팀 결정(2026-11-25).** 목업·발표 백업 모드(`VITE_AUTH_MODE=on`)에서만 목업 로그인으로 보인다. 관리자 로그인. 토큰이 없으면 이 화면만 보이고, 개요·셀 상태는 렌더되지 않는다(소켓·폴링도 시작 안 함). 로그아웃·만료(`expires_at`)·토큰 삭제·API 401 이면 이 화면으로 돌아온다. `VITE_AUTH_MODE=off`(개발 전용)면 건너뛴다. |
-| **개요** | 진입 시 REST(`/runs/{id}/telemetry`)로 최근 5분을 채우고(백필), 이후 WebSocket(`/api/v1/ws`)으로 1초마다 이어 붙여 셀 4개의 전압·온도·품질 카드와 실시간 전압 그래프(x축 `-5분 … 지금`)를 그린다. 수신이 5초 끊기면 "데이터 수신 중단" 배너, 소켓이 끊기면 지수 백오프로 재연결하고 재연결 시 백필을 다시 불러 끊긴 구간을 채운다. `VITE_WS_MODE=poll` 이면 WS 대신 2초마다 REST 로 같은 5분을 받아 병합한다. |
-| **셀 상태** | REST 로 run 요약(`/runs/{id}/summary`)·run 상세(`/runs/{id}`)·최근 시계열을 10초마다 받아 요약 카드 4개, 셀별 상태 배지를 그린다. 전압 추이 그래프는 기간별로 따로 받는다(10m=`1s`, 1h=`10s`, 6h=`1m`, 24h=`5m`, x축은 KST 시각). "현재 실험 / 장비 전체" 토글: 장비 전체는 run 을 넘어서 `GET /telemetry/aggregate?device_id=` 로 받는다. |
-| **이벤트** | 왼쪽: 지금 run 의 이벤트·AI 판정 타임라인(`/runs/{id}/timeline`, 최신이 위, TRIPPED 빨간 강조, AI 판정 숨기기). 오른쪽: 장비 전체 고장 주입 이력(`/events?device_id=`) — 같은 고장·셀의 REQUESTED→COMMANDED→APPLIED→OBSERVABLE→RELEASED 를 한 줄로 묶어 단계 칩으로 보여 준다(`src/hooks/faultEvents.js`). 10초마다 갱신. |
-| **AI 판정** | 엣지(Pi) AI 의 탐지·차단 이력. `GET /events?event_type=OBSERVABLE,TRIPPED&include_payload=true` 로 받아, `OBSERVABLE`(`details.source=edge_ai`)은 AI 탐지, `TRIPPED`(`details.cause=AI_CUTOFF`)는 AI 판정 배터리 차단, 나머지 `TRIPPED` 는 펌웨어 보호 차단으로 나눈다. 24시간 KPI, 최근 AI 차단(모델·주입 고장·탐지 지연), 이력 표(밸런싱 방전 신호는 기본으로 숨김). |
-| **열화·수명** | 서버 AI(MLOps ④⑤) 결과. 셀별 잔여 수명 카드(`/devices/{id}/rul` — 남은 사이클, 95% 구간, SOH, 가장 짧은 셀 강조, 추정값 안내 문구)와 열화 추세 차트(`/devices/{id}/degradation` — SOH·정전용량·ESR·ESR 변화율 선택, 셀별 최신값 표). 1분마다 갱신. MLOps 가 결과를 올리기 전에는 "아직 결과가 없습니다". |
-| **모델·OTA** | 엣지에 설치된 모델 버전(진단 `SERVICE_START`·`OTA_CHECK`·`OTA_RESULT` 의 `versions`), 엣지가 보고한 OTA 적용 이력(`OTA_RESULT`), 서버 레지스트리(`/models`)·OTA 배포 결과(`/devices/{id}/ota/deployments`). 뒤의 둘은 MLOps → Gateway 연동 뒤 채워진다. |
-| **연결 상태 배지** (상단 바) | `/devices/{id}/health` — 온라인/오프라인·마지막 수신 경과, 마지막 자가진단 결과. 10초마다 갱신. |
-| **실시간 알림** (모든 탭) | `useFaultAlerts` 가 WS `events` 토픽을 따로 구독한다. AI 탐지는 노란 토스트(15초 뒤 닫힘), AI 차단·펌웨어 차단은 빨간 토스트(누를 때까지)와 알림음. 탭의 "AI 판정" 옆에 읽지 않은 수. 재연결 때는 REST 로 놓친 이벤트를 채운다. `VITE_WS_MODE=poll` 이면 3초 REST 폴링. |
+| **로그인** | Gateway 관리자 로그인(`/auth/login`). 토큰이 없으면 이 화면만 보이고 다른 화면은 렌더되지 않는다(소켓·폴링도 시작 안 함). 로그아웃·만료·401 이면 이 화면으로 돌아온다 |
+| **개요** | 진입 시 REST(`/runs/{id}/telemetry`)로 최근 5분을 채우고(백필), 이후 WebSocket 으로 1초마다 이어 붙여 셀 4개의 전압·온도·품질 카드와 실시간 그래프를 그린다. 상단에 **팩 전류**(`pack_current_a`, INA219, 없으면 "--" + 품질). 수신이 5초 끊기면 "데이터 수신 중단", 소켓이 끊기면 지수 백오프로 재연결 |
+| **셀 상태** | run 요약·상세·시계열을 10초마다 받아 요약 카드(팩 전류 포함)·셀 배지·기간별 추이를 그린다. **갱신 실패는 숨기지 않고** 경고로 보인다 |
+| **이벤트** | 실험 타임라인(`/runs/{id}/timeline` 전체 — 고장·보호 / 보호 차단 / 엣지 AI(이상만) / 서버 AI 종류 버튼과 이벤트 유형 필터, 200건씩 더 보기), 장비 전체 고장 주입 이력(`/events` — 고장 종류·이벤트 유형 필터, REQUESTED→…→RELEASED 단계 칩), **자가진단 결과**(`/devices|runs/{id}/health-reports`, 항목별 결과는 `/health-reports/{hash}`) |
+| **AI 판정** | 엣지 AI 판정 `GET /devices/{id}/ai-predictions` + WS `ai` 토픽(`ai_prediction`)을 실시간으로 합친다. 모델별 현재 상태, 24시간 KPI, 판정 이력(모델·이상만·밸런싱 숨기기). 차단 기록은 `/events` 의 `TRIPPED`(`details.cause=AI_CUTOFF` 는 AI 차단). 판정 토스트는 띄우지 않는다(알림은 이벤트 토픽 하나만 → 이중 알림 없음) |
+| **열화·수명** | 서버 AI(MLOps). ④ 셀별 정전용량·ESR 추세(`/devices/{id}/degradation` — 초기 대비 % / 절대값 / 팩 평균 대비, 기준 표시), ⑤ 잔여 수명(`/devices/{id}/rul` — 95% 신뢰구간), ⑥ 오토인코더 의심 구간(`/runs/{id}/anomalies` — 시간축 띠 + 목록, 의심 셀·셀별 기여). 결과가 없으면 "MLOps 가 아직 결과를 보내지 않았습니다". 1분마다 |
+| **모델·OTA** | 엣지가 쓰는 버전(텔레메트리 `model_ver`, 없으면 진단 기록), 모델별 배포 대상(`/ota/targets/{모델}`, 404 = 대상 없음), OTA 적용 이력(`/devices/{id}/ota/deployments`), 레지스트리(`/models`, "배포 대상"·"장비 적용" 표시), MLOps 상태(`/mlops/scheduler`·`monitoring/residual`·`models`·`train/jobs` — 404·503 이면 "연결 안 됨") |
+| **제어** | 모드·직접 명령·고장 재현·이력 초기화(PIN 필요). 상태 폴링이 실패하면 경고로 보인다. 팩 전류 표시 |
+| **시스템** | `GET /system/metrics` — CPU 부하·메모리·디스크·Gateway 프로세스, 의존 서비스(PostgreSQL·InfluxDB·MQTT·MLOps). 10초마다 |
+| **연결 상태 배지** (상단 바) | `/devices/{id}/health` 폴링 + WS `device_status` 중 더 최근 것. 마지막 수신 경과는 5초마다 다시 계산, 갱신 실패도 표시 |
+| **실시간 알림** (모든 탭) | `useFaultAlerts` 가 WS `events` 토픽을 구독. AI 탐지는 노란 토스트, AI 차단·펌웨어 차단은 빨간 토스트와 알림음. 재연결 때는 REST 로 놓친 이벤트를 채운다 |
 
 ### 파일 역할
 
 | 파일 | 역할 |
 |---|---|
-| `src/main.jsx` | `VITE_USE_MOCK` 이 `true`(전부 목업) 또는 `auth`(로그인만 목업)일 때만 MSW 워커를 켠 뒤 렌더한다 |
+| `src/main.jsx` | **개발 서버 + `VITE_USE_MOCK=true`** 일 때만 MSW 워커를 켠 뒤 렌더한다 (운영 빌드에서는 분기째 제거) |
 | `src/hooks/useActiveRun.js` | 화면이 볼 장비·run 을 서버에서 고른다 (고정 ID 없음) |
-| `src/App.jsx` | 세션이 없으면 로그인 화면, 있으면 탭 전환(개요 / 셀 상태 / AI 판정 / 모델·OTA / 제어) + 실시간 알림 + 계정명·로그아웃. `VITE_AUTH_MODE=off`(개발 전용)면 로그인 우회. `deviceId`·`runId` 는 `useActiveRun` 이 서버에서 고른다 |
-| `src/pages/LoginPage.jsx` · `OverviewPage.jsx` · `CellDetailPage.jsx` | 세 화면 |
-| `src/pages/AiPage.jsx` · `ModelsPage.jsx` · `src/api/ai.js` | AI 판정 · 모델·OTA 화면과 그 REST 경로 |
-| `src/hooks/useFaultAlerts.js` · `aiEvents.js` · `src/components/AlertToaster.jsx` | 실시간 AI 탐지·차단 알림 (WS `events` 구독, 이벤트 분류·문구, 토스트) |
-| `src/components/LiveStatus.jsx` · `FaultFlash.jsx` | 개요 맨 위 큰 상태 배너(차단 / 고장 발생 / 충전 / 방전 / 밸런싱 / 정상, 시연 모드면 단계 표시)와 화면 가운데 큰 고장 알림. 개요 "최근 이벤트"는 고장 주입(COMMANDED)·차단 해제(RESET)까지 보여 준다 |
-| `src/auth/session.js` · `useSession.js` | 토큰 저장소(메모리 + `localStorage.cg_token` / `cg_token_expires_at`). 1초마다 만료·삭제 확인 |
-| `src/components/TimeSeriesChart.jsx` · `chartScale.js` | 두 화면 공용 시계열 차트. x축(상대/KST 절대)·y축 눈금·결측 구간 끊기는 `chartScale.js` 한 곳에 있다 |
-| `src/hooks/useRealtimeTelemetry.js` | 개요 창 WS 구독·재연결·수신 중단 판정, 진입 시 REST 백필. `VITE_WS_MODE=poll` 이면 2초 REST 폴링 |
-| `src/hooks/mergeSeries.js` | 백필(REST)과 실시간(WS)을 `timestamp_utc` 키로 병합·중복 제거·시각순 정렬·5분 초과분 제거 |
-| `src/hooks/useCellData.js` | 셀 상태 창 REST 폴링, 명세 2.1 배열 → 셀 객체 변환(`normalizeCells`), 최신 샘플로 TRIPPED 확인 |
-| `src/hooks/cellStatus.js` | 셀 상태 판정(`judgeCells`: 절대 + 셀 간 상대, 이유 문장 포함), TRIPPED 판단(`tripInfo`). 두 화면 공용 |
-| `src/api/client.js` · `cells.js` · `auth.js` · `wsUrl.js` | axios 클라이언트(6장 오류 형식 처리, 토큰 첨부, 401 이면 세션 삭제), v0.1 REST 경로 함수(`telemetry/latest` 의 `{item}` 래핑은 `unwrapLatest` 가 푼다), 인증 경로(제안), WS 주소 |
-| `src/api/mockData.js` | 목업 데이터. v0.1 필드 이름 그대로인 **상태 있는 시뮬레이터**(24시간 과거 + 실시간 1초씩) |
-| `src/mocks/handlers/rest.js` · `ws.js` · `auth.js` | v0.1 4장·5장 핸들러 + 인증 제안 경로. 집계·필터·오류 응답을 실제 서버처럼 계산 |
-| `src/mocks/scenarios.js` · `browser.js` | 목업 시나리오 스위치, 워커 구성 |
-| `public/mockServiceWorker.js` | `msw init` 생성 파일. `VITE_USE_MOCK` 이 `true`·`auth` 가 아닌 빌드에서는 `vite.config.js` 플러그인이 제거 |
+| `src/App.jsx` | 세션 확인(`/auth/me`)·로그인 화면·탭 전환(개요 / 셀 상태 / 이벤트 / AI 판정 / 열화·수명 / 모델·OTA / 제어 / 시스템) + 실시간 알림 + 계정명·로그아웃 |
+| `src/pages/*.jsx` | 화면별 컴포넌트 (위 표) |
+| `src/api/client.js` · `auth.js` · `src/auth/session.js` · `useSession.js` | axios(6장 오류 형식, Bearer 첨부, 401 → 세션 삭제), 로그인·로그아웃·me, 토큰 저장소(JWT `exp` 로 만료) |
+| `src/api/wsUrl.js` · `liveSocket.js` | WS 주소(`?token=` 첨부, 인증 close code 판별), 공용 WS 구독·재연결(이벤트·AI·장비 상태) |
+| `src/api/cells.js` · `ai.js` · `system.js` · `commands.js` | REST 경로 함수 (텔레메트리·이벤트·타임라인·열화·RUL·의심 구간·자가진단 / AI 판정·모델·OTA·MLOps 프록시 / 운영 지표 / 명령) |
+| `src/hooks/aiEvents.js` | 모델 이름(엣지↔Gateway), 판정 행 정규화, 이벤트 분류·문구 |
+| `src/hooks/systemMetrics.js` · `packCurrent.js` | `/system/metrics` 응답 정규화·단위, 팩 전류 표시 |
+| `src/hooks/useFaultAlerts.js` · `src/components/AlertToaster.jsx` | 실시간 AI 탐지·차단 알림 |
+| `src/components/DeviceHealthBadge.jsx` · `LiveStatus.jsx` · `FaultFlash.jsx` | 연결 상태 배지, 개요 상태 배너, 고장 알림 |
+| `src/components/TimeSeriesChart.jsx` · `TrendChart.jsx` · `chartScale.js` | 시계열·추세 차트, 축 눈금·KST 표기 |
+| `src/hooks/useRealtimeTelemetry.js` · `mergeSeries.js` | 개요 창 WS 구독·백필 병합. `VITE_WS_MODE=poll` 이면 2초 REST 폴링 |
+| `src/hooks/useCellData.js` · `cellStatus.js` · `usePolling.js` | 셀 상태 창 폴링(오류를 돌려준다), 셀 판정 규칙, 공용 폴링 훅 |
+| `src/api/mockData.js` · `src/mocks/*` | **개발 전용** 목업: 시뮬레이터, REST·WS·인증·명령 핸들러, 새 API 목업(`serverMock.js`), 시나리오 |
+| `public/mockServiceWorker.js` · `scripts/check-dist.mjs` | `msw init` 생성 파일(운영 빌드에서는 `vite.config.js` 플러그인이 항상 제거), 빌드 결과에 목업 흔적·목업 계정 값이 없는지 검사(`npm run check:dist`) |
 
 ### Gateway 연동 체크리스트
 
-1~3 은 2026-11-25 에 처리했다(위 "실행 모드"). 남은 것은 4 이후.
-
-1. ~~`VITE_USE_MOCK=false`~~ → 모드 조합으로 정리 (`.env.development.local`).
-2. ~~주소~~ → `VITE_API_BASE_URL=/api/v1` + Vite 프록시. Gateway 가 `localhost:3000` 이 아니면 `vite.config.js` 의 proxy `target` 과 `VITE_WS_URL` 을 바꾼다.
-3. ~~CORS~~ → Vite 프록시로 같은 origin. Gateway 에는 CORS 설정이 없다(실측). 나중에 WS 도 프록시로 넘기려면 proxy 에 `ws: true` 가 필요하다.
-4. ~~프로덕션 경로 불일치~~ → **처리함 (서버 배포본).** Dockerfile 은 `VITE_API_BASE_URL=/api/v1`, `VITE_WS_URL=` (비움 → `wsUrl()` 이 접속한
-   페이지의 호스트로 `wss://<host>/api/v1/ws` 를 만든다), `VITE_USE_MOCK=auth` 로 빌드한다. `nginx.conf` 의 `/api/v1/` 규칙은 경로를 떼지 않고
-   그대로 Gateway 로 넘기며 WebSocket 업그레이드도 통과시킨다(`/api/health` 같은 기존 `/api/` 규칙은 그대로).
-   - **`VITE_USE_MOCK=auth`**: 로그인(`/auth/*`)만 MSW 목업이고 나머지 REST·WS 는 실제 Gateway 로 간다. 서버 배포본의 로그인 화면은 목업 로그인이다
-     (`AUTH_OFF` 우회는 개발 서버 전용이라 서버에서는 쓸 수 없다). 인증은 미구현 결정이므로 이 로그인은 화면용일 뿐 데이터 API 를 막지 않는다.
-5. ~~인증~~ → **로그인은 미구현으로 팀 결정(2026-11-25).** 대시보드에는 목업/개발용 구현만 남아 있다(위 "로그인 우회").
-   남은 것은 WS 인증·인증 실패 close code·구독 ack 결정뿐이다 → `docs/gateway-requests.md` #2.
-   참고: 목업 로그인(`src/mocks/handlers/auth.js`)은 `VITE_MOCK_ADMIN_ID` / `VITE_MOCK_ADMIN_PW` 와 평문 비교하는 목업 전용이고, 토큰은 서명 없는 가짜다.
-   인증을 도입하게 되면 비밀번호 해시·JWT 서명 키는 Gateway 비밀 설정에만 두고, 프론트(`VITE_*`)에는 절대 두지 않는다.
-6. ~~장비·run 선택~~ → `src/hooks/useActiveRun.js` 가 `GET /devices`(온라인 우선, 마지막 수신 최신) → `GET /devices/{id}/runs`(마지막 샘플 최신)로
-   자동으로 고르고 30초마다 갱신한다. 장비·run 을 사람이 고르는 UI 는 아직 없다.
-7. **아래 "팀 확인 필요" 표의 값이 확정되면** 그에 맞춰 핸들러와 화면(특히 `cellStatus.js` 의 임계값·trip 문구)을 고친다.
+1. 주소·CORS → `VITE_API_BASE_URL=/api/v1` + Vite 프록시(개발), nginx `/api/v1/`·`/api/v1/ws`(운영).
+2. **인증 → 처리함 (2026-12-01).** Gateway 인증 PR(`/auth/login`·`/auth/me`·`/auth/logout`, `AUTH_REQUIRED`, WS `?token=`)이
+   **먼저 배포돼야** 이 대시보드가 로그인할 수 있다. 운영 빌드는 더 이상 목업 로그인을 쓰지 않는다.
+3. 장비·run 선택 → `useActiveRun` 이 자동으로 고른다. 사람이 고르는 UI 는 아직 없다.
+4. 선택 API — 없으면 화면이 "Gateway 에 아직 없습니다 / 연결 안 됨" 으로 보이고 다른 화면은 정상 동작:
+   `/system/metrics`, `/mlops/*` 프록시, `/devices/{id}/ai-predictions`, `/runs/{id}/anomalies`, WS `device_status`.
 
 ### 남은 미구현
 
-- **화면:** 장비 선택 드롭다운. (연결 상태 배지·이벤트 타임라인·고장 주입 이력·열화 추세·잔여 수명·장기 추세는 연결됨)
-- **개요 창의 run 자동 선택:** 지금은 `App.jsx` 의 고정 `runId`. `GET /devices/{id}/runs?status=OPEN` 으로 찾는 방식은 팀 확인 후 구현(아래 #14).
-- **목업 핸들러:** 화면에서 아직 쓰지 않아 만들지 않았다. 화면이 필요해지면 v0.1 형식대로 추가한다.
-  - 4.5 자가진단·진단 로그 전체 (`/health-reports`, `/diagnostics`)
-  - 4.6 AI 분석 결과 중 `/ai-results`, `/anomalies` (`/degradation`·`/rul`·4.3 `/telemetry/aggregate` 는 실제 Gateway 형태로 추가함)
-  - 4.7 모델 레지스트리·OTA 전체, `/packs/{id}/calibration`
-  - 4.8 내보내기 (`/exports/*`), `/artifacts`
-  - WS 서버 → 클라이언트 중 `ai_prediction`, `ai_result`, `device_status`, `ota_status` (`telemetry`, `event`, `pong`, `error` 만 구현)
+- **화면:** 장비 선택 드롭다운, 내보내기(`/exports/*`), 팩 보정값(`/packs/{id}/calibration`).
+- **목업:** `/ai-results`, `/exports/*`, `/artifacts`, WS `ai_result`·`ota_status`.
 ---
 
 ## 팀 확인 필요 (v0.1 미정의)
@@ -145,7 +132,7 @@ Gateway 담당자에게 핸들러를 넘길 때 이 표를 같이 주고 확인�
 | 1 | `temperature_quality` enum | `VALID` / `MISSING` 만 사용. summary 의 `temperature_saturated_samples` 는 `SATURATED` 를 가정해 셈(목업은 항상 0) | `src/api/mockData.js`, `src/mocks/handlers/rest.js` | 2.1 이 `array<enum>(4)` 라고만 하고 값 목록이 없다 (전압·전류 품질은 목록이 있음) | `VALID` / `MISSING` / `SATURATED` / `OUT_OF_RANGE`. `SATURATED` 는 4.2 `data_quality.temperature_saturated_samples` 가 이미 전제하고 있다 |
 | 2 | `controller_state` 값, `trip_reason` 정상값 | 목업 `DISCHARGING` / `CHARGING` / `TRIPPED`, 정상 시 `trip_reason: null`. **실제 Gateway(mockHardware_v2) 는 `NORMAL`, 정상 시 `trip_reason: "NONE"`.** `tripInfo` 는 `null`·`""`·`"NONE"` 을 정상으로, `controller_state` 가 `NORMAL`/`CHARGING`/`DISCHARGING` 이면 트립 아님으로 본다 | `src/api/mockData.js`, `src/hooks/cellStatus.js` 의 `NO_TRIP_REASONS`·`NORMAL_CONTROLLER_STATES` | 2.1 이 "Nano 상태기계 상태" string, `trip_reason` 은 `string\|null` 이라고만 한다 | 펌웨어 상태기계의 실제 상태 이름 목록과 "트립 아님" 값(`null` 또는 `"NONE"` 중 하나)을 엣지 담당이 확정해 enum 으로 명시 (`docs/gateway-requests.md` #3) |
 | 3 | `trip_reason` 문자열 목록과 화면 문구 | `OVER_TEMPERATURE` 하나. 화면은 `TRIPPED — OVER_TEMPERATURE (과온도)` 배너, 원인 셀은 "최고 온도 셀" 로 추정 | `src/api/mockData.js`, `src/hooks/cellStatus.js` 의 `TRIP_REASONS` | 2.1 이 "문자열로 정규화(숫자 코드도 문자열)" 라고만 하고 값 목록이 없다. TRIPPED 이벤트(2.2)의 `cell_id` 가 null 이라 원인 셀도 알 수 없다 | 펌웨어 trip 코드표를 문자열 enum 으로 (예: `OVER_TEMPERATURE`, `OVER_VOLTAGE`, `UNDER_VOLTAGE` …). 코드마다 화면 문구와 원인 셀 판단 방법을 함께 정하고, 가능하면 TRIPPED 이벤트에 원인 `cell_id` 를 넣어 달라. 정해지면 `TRIP_REASONS` 만 갱신한다 |
-| 4 | `GET /runs/{id}/timeline` 응답 형태 | 목업: `{ run_id, items: [{ kind: "event", ...FaultEvent(payload 제외) }] }`, 시간순. **실제 Gateway(develop): `{ run_id, total, items: [{ type: "event"\|"ai_prediction"\|"ai_result", id, timestamp_utc, data: {…} }] }`.** 화면은 둘 다 받는다(`src/api/cells.js` `normalizeTimelineItem`) | `src/mocks/handlers/rest.js`, `src/api/cells.js` | 4.4 에 설명만 있고 응답 예시가 없다 | Gateway 형태로 확정(종류와 무관하게 `timestamp_utc` 하나, 종류별 필드는 `data`) → 확정되면 목업을 맞춘다 |
+| 4 | `GET /runs/{id}/timeline` 응답 형태 | **반영됨 (2026-12-01)** — 목업도 실제 Gateway 형태 `{ run_id, total, items: [{ type: "event"\|"ai_prediction"\|"ai_result", id, timestamp_utc, data }] }` 를 쓴다. 이벤트 화면은 `type` 으로 종류를 나눈다 | `src/mocks/handlers/rest.js`, `src/pages/EventsPage.jsx` | — | — |
 | 5 | telemetry `resolution=raw` 일 때 `agg` | `null` | `src/mocks/handlers/rest.js` | 4.3 이 "agg 는 resolution 이 raw 가 아닐 때만" 이라고만 하고 raw 일 때 응답값을 정하지 않았다 | `null` |
 | 6 | 묶음(1s 이상) 집계의 `voltage_quality` | 과반이 `VALID` 면 `VALID`, 아니면 가장 많이 나온 비정상 값 | `src/mocks/handlers/rest.js` | 4.3 의 `agg` 는 측정값 집계만 정의하고 품질 필드 집계 규칙이 없다 | 과반 규칙. "하나라도 비정상이면 비정상" 이면 짧은 불량 구간 때문에 긴 묶음이 전부 비정상이 된다 |
 | 7 | telemetry `cell=N` 응답 형태 | 셀별 배열 필드가 같은 이름의 **단일값**이 되고, 최상위에 `"cell": N`. 팩 단위 필드는 그대로 | `src/mocks/handlers/rest.js` | 4.3 이 "특정 셀만 (1~4). 해당 셀 필드만 반환" 이라고만 하고 형태가 없다 | 목업 형태(단일값 + 최상위 `cell`). 대안: 길이 4 배열 유지 + 다른 셀 `null`. 같은 필드가 파라미터에 따라 배열/단일값으로 바뀌는 게 싫다면 대안으로 (아래 예시 참고) |
@@ -156,7 +143,7 @@ Gateway 담당자에게 핸들러를 넘길 때 이 표를 같이 주고 확인�
 | 12 | REST 와 WS 의 `timestamp_utc` 가 같은 값인가 | 같다고 가정하고 개요 그래프 병합·중복 제거 키로 쓴다(ms 단위로 비교해 `.000Z` 표기 차이는 흡수) | `src/hooks/mergeSeries.js` | 4.3 은 `timestamp_utc` 가 InfluxDB 포인트 시각, 5.2 는 "저장된 샘플과 동일 형식" 이라고만 해서, 두 경로가 같은 시각 값을 준다는 보장이 명시돼 있지 않다 | 둘 다 엣지 샘플 시각(`sample_at`)을 그대로 쓰도록 명시. 다르면 같은 샘플이 그래프에 두 번 그려진다 |
 | 13 | InfluxDB 반영 지연 | 지연 길이와 무관하게 동작하도록 만들었다. WS 로 받은 샘플을 바로 쌓고, REST 가 늦게 와도 병합한다 | `src/hooks/useRealtimeTelemetry.js` | 3.2 가 PostgreSQL 저장 → InfluxDB 쓰기(`influx_synced_at`) → WS 푸시 순서만 정하고 InfluxDB 반영 지연의 상한을 정하지 않았다 | 보통 지연과 최대 지연(초)을 알려 달라. 지연이 5분을 넘으면 백필 구간이 비어 보이므로 그때는 백필 소스를 PostgreSQL 로 바꾸는 논의가 필요 |
 | 14 | 개요 창이 볼 run 을 찾는 방법 | 아직 고정값(`App.jsx`). 제안만 있음 | `src/App.jsx` | 장비당 OPEN run 이 하나뿐인지, run 이 없을 때 어떻게 생기는지(8장 #7 "run 자동 생성 주체" [확정 필요])가 정해지지 않았다 | `GET /devices/{id}/runs?status=OPEN&limit=1` 의 첫 항목. OPEN run 이 없으면 "진행 중인 실험 없음" 표시. 장비당 OPEN run 은 하나라는 규칙을 명시 |
-| 15–17 | ~~로그인 경로·응답 형식 / 계정 저장·JWT 서명 키 / 인증 실패 시 클라이언트 동작~~ | **로그인은 미구현으로 결정(2026-11-25) — 대시보드에는 목업/개발용 구현만 남아 있다.** 세 항목은 확인 목록에서 뺐다 | — | — | WS 인증·close code 는 `docs/gateway-requests.md` #2 |
+| 15–17 | ~~로그인 경로·응답 형식 / 계정 저장·JWT 서명 키 / 인증 실패 시 클라이언트 동작~~ | **해결 (계약 F, 2026-12-01)** — 위 "로그인 — Gateway 관리자 JWT". 인증 실패 WS close code 는 1008 / 4401 / 4001 중 하나로 가정 | `src/api/wsUrl.js` | — | Gateway 가 실제로 쓰는 코드를 알려 주면 `isAuthClose` 를 좁힌다 |
 | 19 | `GET /runs/{id}/telemetry/latest` 응답 형태 | 목업은 샘플을 바로 준다. 실제 Gateway 는 `{ run_id, item }`. 클라이언트(`unwrapLatest`)가 둘 다 받는다 — `item` 키가 있으면 `item` | `src/api/cells.js`, `src/mocks/handlers/rest.js` | 4.3 이 "마지막 샘플 1건" 이라고만 하고 예시가 없다 | Gateway 형태 `{ run_id, item }` 유지(샘플 없음을 `item: null` 로 구분 가능). 확정되면 목업을 그 형태로 맞춘다 |
 | 20 | 집계 버킷 시각·버킷 결측 판정 | 목업: 버킷 **시작** 시각, OK 샘플이 하나도 없을 때만 `MISSING_TELEMETRY`. 실제 Gateway: 버킷 **끝** 시각(InfluxDB `aggregateWindow` 기본), 버킷 마지막 샘플의 `record_status` | `src/mocks/handlers/rest.js` | 4.3 이 `resolution`·`agg` 만 정하고 버킷 시각과 품질 필드 집계 규칙이 없다 | 시작 시각 + "OK 샘플이 하나라도 있으면 OK" (`docs/gateway-requests.md` #5) |
 | 18 | 셀 상태 판정 임계값 (절대 + 셀 간 상대) | 절대: 40 °C 경고 / 45 °C 이상. 상대(다른 셀 평균 대비): 온도 +5 °C 경고 / +10 °C 이상, 전압 −0.05 V 경고 / −0.10 V 이상. 비교 셀 2개 이상일 때만 | `src/hooks/cellStatus.js` 의 `THRESHOLDS` | v0.1 에 판정 임계값이 없고, 셀 간 편차 기준은 아예 없다. ADR-006 은 "등가회로 잔차 + EWMA" 방향 | 목업 정상 데이터에서 고장 구간 밖 최대 편차는 온도 +2.1 °C, 전압 −0.009 V 라 여유가 있다. 실측 데이터로 정상 편차 분포를 보고 정한다. 잔차·EWMA 가 엣지/서버에서 오면 상대 비교를 그쪽으로 대체 |
@@ -236,12 +223,12 @@ API Gateway 가 나오기 전까지 [MSW](https://mswjs.io) 3.x 로 REST 와 Web
 화면 개발을 진행한다. 앱 코드는 실제 주소(`/api/v1` — Vite 프록시 경유,
 `ws://localhost:3000/api/v1/ws`)를 그대로 쓰고, 목업은 `src/mocks/` 와 `src/api/mockData.js` 에만 둔다.
 
-- **켜고 끄기:** `VITE_USE_MOCK=true` 는 전부 목업, `auth` 는 로그인만 목업(나머지는 실제 Gateway), `false` 는 목업 없음. 서버 배포본(Dockerfile)은 `auth`.
+- **켜고 끄기:** 개발 서버에서 `VITE_USE_MOCK=true` 면 전부 목업, 그 밖에는 목업 없음. **운영 빌드에는 목업이 없다**(Dockerfile 은 `false`, `check:dist` 로 확인).
 - **목업을 끈 빌드:** 워커는 `main.jsx` 의 `VITE_USE_MOCK` 분기 안에서 동적 import 하므로 번들에 들어가지 않는다.
   `public/mockServiceWorker.js` 는 `vite.config.js` 의 `excludeMswWorker` 플러그인이 빌드 결과(`dist/`)에서 지운다.
 - **WS 핸들러 주소는 정확히 지정한다.** 와일드카드로 넓게 잡으면 Vite HMR 소켓까지 잡힐 수 있다.
 - **훅과 컴포넌트는 목업의 존재를 모른다.** 항상 진짜 API 를 부르고 MSW 가 가로챈다.
-- **목업 로그인 계정:** `.env.development` 의 `VITE_MOCK_ADMIN_ID` / `VITE_MOCK_ADMIN_PW` (기본 `admin` / `cellguard-dev`). 목업 전용 평문 비교다. 목업을 켠 배포본에서는 이 값이 번들(브라우저)에 그대로 들어가므로 실제 비밀번호를 쓰지 않는다.
+- **목업 로그인 계정:** `.env.development` 의 `VITE_MOCK_ADMIN_ID` / `VITE_MOCK_ADMIN_PW`. 목업 전용 평문 비교이고 개발 서버 번들에만 들어간다(운영 빌드에 이 값이 없는지 `check:dist` 가 검사). 실제 비밀번호를 쓰지 않는다.
   목업 토큰은 서명 없는 가짜이며, 다른 목업 API 는 토큰을 검사하지 않는다.
 - **과거 데이터 24시간:** 첫 요청 때 86,400개 샘플을 한 번에 만든다(측정: 약 0.5~0.9초, 힙 약 46MB, 1회). HEAT 고장 주입은 첫 조회 약 12시간 전과 약 20분 전 2회.
 
