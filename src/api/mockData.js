@@ -8,7 +8,8 @@
 //
 // 값 규칙
 // - 셀 전압 1.40~1.65 V (2.7 V 슈퍼커패시터 4직렬, 셀당 운용 상한 1.6~1.7 V). 리튬 값(3.x V) 금지.
-// - 전류: INA219 미확보 → pack_current_a = null, current_quality = "INA219_UNAVAILABLE".
+// - 전류: INA219 실측(계약 D). 충전 +0.42 A 안팎, 방전 -0.35 A 안팎(목업 부호 — 실제 부호는 엣지 설정),
+//   차단 중 0 A. 17초마다 1초는 INA219 응답 없음(null + "I2C_ERROR")으로 "--" 표시를 검증한다.
 // - 결측 슬롯: record_status = "MISSING_TELEMETRY", 전압·온도·전류 필드 자체를 넣지 않는다 (0 금지).
 //   무작위 0.4% + 120초마다 1슬롯(t_sim_s % 120 === 75). 53초마다 2초간 셀 2 온도만 null.
 // - 온도 25~28 °C. 셀 3 은 HEAT 고장 주입 구간에서 40 °C 를 넘었다가 내려온다.
@@ -231,8 +232,10 @@ function createSimulator(startMs, historyS, { cell3Degrading, cell3DegradeLeadS 
       cell_voltage_v: voltages,
       cell_temperature_c: cellTemps,
       temperature_quality: tempQuality,
-      pack_current_a: null,
-      current_quality: "INA219_UNAVAILABLE",
+      pack_current_a: (t - 1) % 17 === 9 ? null : round(tripped ? 0 : discharging ? -0.35 + 0.01 * Math.sin(t) : 0.42 + 0.01 * Math.sin(t), 3),
+      current_quality: (t - 1) % 17 === 9 ? "I2C_ERROR" : "VALID",
+      // 계약 C: 엣지가 쓰는 모델 버전(게이트웨이 이름·버전)
+      model_ver: { residual: "residual-v5", fault_classifier: "fault_classifier-v3", load_classifier: "load_classifier-v2" },
       voltage_quality: voltageQuality,
       charge_commanded: !tripped && !discharging,
       discharge_commanded: !tripped && discharging,

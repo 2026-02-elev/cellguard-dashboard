@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { getTelemetry, getRunSummary, getRun, getLatestTelemetry } from "../api/cells";
 import { isOkSample, judgeCells, tripInfo } from "./cellStatus";
+import { errorText } from "./usePolling";
 
 const CELL_COUNT = 4;
 const POLL_MS = 10000;   // 장기 그래프라 2초 폴링은 과하다. 10초 권장
@@ -31,6 +32,8 @@ export function useCellData(runId, { pollMs = POLL_MS } = {}) {
   const [run, setRun] = useState(null);           // 4.2 GET /runs/{id} — sample_count 등은 여기 있다
   const [trip, setTrip] = useState(null);         // tripInfo() — TRIPPED 배너
   const [stale, setStale] = useState(false);
+  const [latest, setLatest] = useState(null);     // 최신 raw 샘플 (팩 전류 표시용)
+  const [error, setError] = useState(null);       // 마지막 실패 메시지 — 숨기지 않고 화면에 보인다
   const [loading, setLoading] = useState(true);
   const failCount = useRef(0);
   const tripRef = useRef(null);                   // 마지막으로 확인된 TRIPPED 상태 (결측 슬롯일 때 유지)
@@ -70,7 +73,11 @@ export function useCellData(runId, { pollMs = POLL_MS } = {}) {
         setRun(runRes.data);
         failCount.current = 0;
         setStale(false);
-      } catch {
+        setLatest(isOkSample(latest) ? latest : null);
+        setError(null);
+      } catch (e) {
+        if (cancelled) return;
+        setError(errorText(e));
         failCount.current += 1;
         if (failCount.current >= 3) setStale(true);   // NFR-02
       } finally {
@@ -83,5 +90,5 @@ export function useCellData(runId, { pollMs = POLL_MS } = {}) {
     return () => { cancelled = true; clearInterval(timer); };
   }, [runId, pollMs]);
 
-  return { cells, summary, run, trip, stale, loading };
+  return { cells, summary, run, trip, stale, loading, error, latest };
 }
