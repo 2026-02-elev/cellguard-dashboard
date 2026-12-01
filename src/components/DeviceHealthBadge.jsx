@@ -1,5 +1,8 @@
+import { useEffect, useState } from "react";
 import { getDeviceHealth } from "../api/cells";
+import { connectLive } from "../api/liveSocket";
 import { usePolling } from "../hooks/usePolling";
+import { REALTIME_MODE } from "../hooks/useRealtimeTelemetry";
 import { formatKstDateTime } from "./chartScale";
 
 const HEALTH_RESULT = {
@@ -18,11 +21,42 @@ function ago(s) {
 }
 
 /**
- * 연결 상태 배지 — 명세서 7장 "연결 상태 배지" = GET /devices/{id}/health (seconds_since_last_seen 기준).
- * 같이 오는 마지막 자가진단 결과도 작게 보여 준다. 모델 버전은 모델·OTA 탭이 맡는다. 10초마다 갱신.
+ * 연결 상태 배지 — 명세서 7·8장 "연결 상태 배지" = GET /devices/{id}/health (10초마다) + WS device_status (바뀌는 즉시).
+ * WS device_status data: { device_id, online, last_seen_at } — 온라인/오프라인이 바뀔 때 Gateway 가 보낸다.
+ * 같이 오는 마지막 자가진단 결과도 작게 보여 준다. 모델 버전은 모델·OTA 탭이 맡는다.
  */
 export default function DeviceHealthBadge({ deviceId }) {
-  const { data, error } = usePolling(() => getDeviceHealth(deviceId), [deviceId], 10000);
+  const { data: polled, error } = usePolling(() => getDeviceHealth(deviceId), [deviceId], 10000);
+  const [live, setLive] = useState(null);   // { device_id, online, last_seen_at, at } — 마지막 WS device_status
+  const [now, setNow] = useState(() => Date.now());
+
+  useEffect(() => {
+    const t = setInterval(() => setNow(Date.now()), 5000);
+    return () => clearInterval(t);
+  }, []);
+
+  useEffect(() => {
+    if (!deviceId || REALTIME_MODE === "poll") return undefined;
+    return connectLive({
+      topics: ["device_status"],
+      filter: { device_id: deviceId },
+      onMessage: (msg) => {
+        if (msg.type !== "device_status" || msg.data?.device_id !== deviceId) return;
+        setLive({ ...msg.data, at: Date.now() });
+      },
+    });
+  }, [deviceId]);
+
+  // REST 응답보다 새 WS 상태가 있으면 그것을 쓴다. 경과 시간은 마지막 수신 시각에서 다시 센다
+  const data = (() => {
+    if (!polled && !live) return null;
+    const fresher = live && (!polled || Date.parse(live.last_seen_at ?? 0) >= Date.parse(polled.last_seen_at ?? 0)) ? live : null;
+    const base = polled ?? {};
+    const online = fresher ? Boolean(fresher.online) : base.online;
+    const lastSeen = fresher?.last_seen_at ?? base.last_seen_at ?? null;
+    const since = lastSeen ? (now - Date.parse(lastSeen)) / 1000 : base.seconds_since_last_seen;
+    return { ...base, online, last_seen_at: lastSeen, seconds_since_last_seen: Number.isFinite(since) ? since : base.seconds_since_last_seen };
+  })();
 
   if (!data) {
     return (
@@ -50,6 +84,9 @@ export default function DeviceHealthBadge({ deviceId }) {
         >
           자가진단 {report.result}
         </span>
+      )}
+      {error && (
+        <span className="px-2 py-0.5 rounded-full bg-amber-100 text-amber-800" title={error}>상태 갱신 실패</span>
       )}
     </span>
   );

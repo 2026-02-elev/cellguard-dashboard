@@ -5,6 +5,7 @@ import { judgeCells, lastOkSample, qualityText, tripInfo, tripText } from "../ho
 import TimeSeriesChart from "../components/TimeSeriesChart";
 import LiveStatus from "../components/LiveStatus";
 import { FAULT_LABELS, timeText } from "../hooks/aiEvents";
+import { currentQualityText, fmtCurrent } from "../hooks/packCurrent";
 
 const STATUS_BORDER = {
   normal: "border-green-500",
@@ -46,6 +47,11 @@ export default function OverviewPage({ deviceId, runId, alerts = [] }) {
         <span className={`text-xs px-2 py-0.5 rounded-full ${
           connected ? "bg-green-100 text-green-700" : "bg-slate-200 text-slate-600"}`}>
           {connected ? connectedLabel : "연결 끊김"}
+        </span>
+        {/* 팩 전류 (INA219, A) — 셀 전압과 같은 샘플. null 이면 "--" */}
+        <span className="text-xs px-2 py-0.5 rounded-full bg-slate-100 text-slate-700" title={latest?.current_quality ?? ""}>
+          팩 전류 {fmtCurrent(latest?.pack_current_a)}
+          {currentQualityText(latest?.current_quality) ? ` (${currentQualityText(latest.current_quality)})` : ""}
         </span>
         {latest?.source && (
           <span className="text-xs px-2 py-0.5 rounded-full bg-slate-100 text-slate-600">

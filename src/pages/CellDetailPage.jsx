@@ -3,6 +3,7 @@ import { useCellData } from "../hooks/useCellData";
 import { getAggregate, getTelemetry } from "../api/cells";
 import TimeSeriesChart from "../components/TimeSeriesChart";
 import { qualityText, tripText } from "../hooks/cellStatus";
+import { currentQualityText, fmtCurrent } from "../hooks/packCurrent";
 
 const RANGE_MS = { "10m": 6e5, "1h": 36e5, "6h": 216e5, "24h": 864e5 };
 // 기간마다 점이 300~600개가 되게 고른다. 24h 를 1m(1,440점)로 보면 5분 충방전 톱니 288회가 빽빽한 띠가 된다.
@@ -20,7 +21,7 @@ const STATUS_LABEL = {
 const fmt = (v, d = 2) => (v == null ? "--" : v.toFixed(d));
 
 export default function CellDetailPage({ deviceId, runId }) {
-  const { cells, summary, run, trip, stale, loading } = useCellData(runId);
+  const { cells, summary, run, trip, stale, loading, error, latest } = useCellData(runId);
   const [range, setRange] = useState("1h");   // 10m / 1h / 6h / 24h
   // run: 지금 실험만 (GET /runs/{id}/telemetry) · device: 장비 전체, run 을 넘어서 (GET /telemetry/aggregate, 명세서 4.3)
   const [scope, setScope] = useState("run");
@@ -90,13 +91,22 @@ export default function CellDetailPage({ deviceId, runId }) {
 
       {stale && (
         <div className="bg-red-100 text-red-700 p-2 rounded mb-4">
-          데이터 수신 중단
+          데이터 수신 중단{error ? ` — ${error}` : ""}
+        </div>
+      )}
+      {!stale && error && (
+        <div role="alert" className="bg-amber-50 text-amber-800 text-sm p-2 rounded mb-4">
+          셀 상태 갱신 실패: {error} (10초마다 다시 시도)
         </div>
       )}
 
       {/* run 요약 카드 — 명세서 4.2. duration_s·data_quality 는 /summary, 개수는 GET /runs/{run_id} */}
       {(summary || run) && (
-        <div className="grid grid-cols-4 gap-3 mb-6">
+        <div className="grid grid-cols-5 gap-3 mb-6">
+          <SummaryCard
+            label={`팩 전류 (INA219)${currentQualityText(latest?.current_quality) ? ` · ${currentQualityText(latest.current_quality)}` : ""}`}
+            value={fmtCurrent(latest?.pack_current_a)}
+          />
           <SummaryCard label="실험 시간" value={`${fmt(summary?.duration_s, 0)} s`} />
           <SummaryCard label="샘플 수" value={run?.sample_count ?? "--"} />
           <SummaryCard label="결측 슬롯" value={summary?.data_quality?.missing_telemetry_slots ?? "--"} />

@@ -1,7 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { sendCommand, getCommandResults } from "../api/commands";
 import { getLatestTelemetry } from "../api/cells";
+import { getMe } from "../api/auth";
 import { normalizeCells } from "../hooks/useCellData";
+import { errorText } from "../hooks/usePolling";
+import { currentQualityText, fmtCurrent } from "../hooks/packCurrent";
 
 const PIN_KEY = "cg_command_pin";
 const POLL_MS = 3000;
@@ -93,6 +96,7 @@ export default function ControlPage({ deviceId, runId }) {
   const [notice, setNotice] = useState(null);      // { tone: "ok" | "error", text }
   const [status, setStatus] = useState(null);      // 최신 텔레메트리 샘플
   const [acks, setAcks] = useState([]);
+  const [pollError, setPollError] = useState(null);   // { status, results, since } — 갱신 실패를 숨기지 않는다
   const alive = useRef(true);
 
   useEffect(() => () => { alive.current = false; }, []);
@@ -101,13 +105,21 @@ export default function ControlPage({ deviceId, runId }) {
   useEffect(() => {
     if (!runId || !deviceId) return undefined;
     let cancelled = false;
+    // 둘을 따로 받는다: 한쪽이 실패해도 다른 쪽은 갱신하고, 실패는 화면에 그대로 보여 준다(다음 주기에 다시 시도)
     const tick = async () => {
-      try {
-        const [latest, results] = await Promise.all([getLatestTelemetry(runId), getCommandResults(deviceId)]);
-        if (cancelled) return;
-        setStatus(latest.data ?? null);   // getLatestTelemetry 가 {item} 래핑을 이미 풀어 준다 (api/cells.js unwrapLatest)
-        setAcks(results.data?.items ?? []);
-      } catch { /* 일시적 실패는 다음 주기에 다시 */ }
+      const [latest, results] = await Promise.allSettled([getLatestTelemetry(runId), getCommandResults(deviceId)]);
+      if (cancelled) return;
+      // getLatestTelemetry 가 {item} 래핑을 이미 풀어 준다 (api/cells.js unwrapLatest)
+      if (latest.status === "fulfilled") setStatus(latest.value.data ?? null);
+      if (results.status === "fulfilled") setAcks(results.value.data?.items ?? []);
+      setPollError((prev) => {
+        const next = {
+          status: latest.status === "rejected" ? errorText(latest.reason) : null,
+          results: results.status === "rejected" ? errorText(results.reason) : null,
+        };
+        if (!next.status && !next.results) return null;
+        return { ...next, since: prev?.since ?? new Date() };
+      });
     };
     tick();
     const timer = setInterval(tick, POLL_MS);
@@ -124,8 +136,11 @@ export default function ControlPage({ deviceId, runId }) {
       savePin(pin);
       if (alive.current) setNotice({ tone: "ok", text: `${label} 명령을 보냈습니다. 엣지가 받으면 아래 처리 결과에 나타납니다.` });
     } catch (e) {
-      const text = e.code === "UNAUTHORIZED" ? "PIN 이 올바르지 않습니다."
-        : e.code === "COMMANDS_DISABLED" ? "서버에 명령 PIN 이 설정되지 않았습니다."
+      // 명령은 JWT + PIN 둘 다 필요하다(계약 F). 401 은 PIN 이 틀렸거나 로그인이 만료된 경우 —
+      // 서버 메시지를 그대로 보여 주고, 로그인 쪽인지 /auth/me 로 확인한다(만료면 로그인 화면으로)
+      if (e.status === 401) getMe().catch(() => {});
+      const text = e.code === "COMMANDS_DISABLED" ? "서버에 명령 PIN 이 설정되지 않았습니다."
+        : e.status === 401 ? (e.message || "PIN 이 올바르지 않습니다.")
         : `${label} 실패: ${e.message}`;
       if (alive.current) setNotice({ tone: "error", text });
     } finally {
@@ -160,6 +175,15 @@ export default function ControlPage({ deviceId, runId }) {
               <div className="text-xs text-slate-500">{c.temperature != null ? `${c.temperature.toFixed(1)} °C` : "--"}</div>
             </div>
           ))}
+          {status && (
+            <div title={status.current_quality ?? ""}>
+              <div className="text-xs text-slate-500">팩 전류</div>
+              {fmtCurrent(status.pack_current_a)}
+              {currentQualityText(status.current_quality) && (
+                <div className="text-xs text-slate-500">{currentQualityText(status.current_quality)}</div>
+              )}
+            </div>
+          )}
         </div>
         <label className="ml-auto text-xs text-slate-600 flex flex-col gap-1">
           명령 PIN
@@ -170,6 +194,14 @@ export default function ControlPage({ deviceId, runId }) {
           />
         </label>
       </section>
+
+      {pollError && (
+        <div role="alert" className="text-sm rounded px-3 py-2 bg-amber-50 text-amber-800">
+          상태 갱신 실패 ({pollError.since.toLocaleTimeString()}부터, {POLL_MS / 1000}초마다 다시 시도)
+          {pollError.status && <div className="text-xs">· 현재 상태(텔레메트리): {pollError.status}</div>}
+          {pollError.results && <div className="text-xs">· 명령 처리 결과: {pollError.results}</div>}
+        </div>
+      )}
 
       {notice && (
         <div className={`text-sm rounded px-3 py-2 ${notice.tone === "ok" ? "bg-emerald-50 text-emerald-800" : "bg-red-50 text-red-700"}`}>

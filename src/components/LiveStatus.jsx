@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { FAULT_LABELS, INJECT_LABELS, MODEL_LABELS, timeText } from "../hooks/aiEvents";
+import { fmtCurrent } from "../hooks/packCurrent";
 
 // 개요 맨 위 "지금 배터리가 뭘 하고 있나" 큰 배너.
 // 텔레메트리 한 샘플(엣지 normalized_sample_v1)에 다 들어 있다:
@@ -63,6 +64,7 @@ export default function LiveStatus({ sample, trip, stale, alerts }) {
   const phase = sample?.phase;
   const volts = (sample?.cell_voltage_v ?? []).filter((v) => v != null);
   const pack = volts.length ? volts.reduce((a, b) => a + b, 0).toFixed(2) : null;
+  const amps = fmtCurrent(sample?.pack_current_a);   // INA219 팩 전류, 없으면 "--"
   const ago = (iso) => (iso && now ? Math.max(0, Math.round((now - Date.parse(iso)) / 1000)) : null);
 
   let icon, title, sub;
@@ -83,13 +85,13 @@ export default function LiveStatus({ sample, trip, stale, alerts }) {
     sub = det ? `AI 가 ${Math.round((Date.parse(det.at) - Date.parse(inj.at)) / 100) / 10}초 만에 탐지 — 차단 판단 중`
       : `AI 판정 대기 중…${inj ? ` ${ago(inj.at)}초 경과` : ""}`;
   } else if (st.state === "charge") {
-    icon = "⚡"; title = "충전 중"; sub = `팩 ${pack ?? "--"} V`;
+    icon = "⚡"; title = "충전 중"; sub = `팩 ${pack ?? "--"} V · ${amps}`;
   } else if (st.state === "discharge") {
-    icon = "🔻"; title = "방전 중"; sub = `팩 ${pack ?? "--"} V`;
+    icon = "🔻"; title = "방전 중"; sub = `팩 ${pack ?? "--"} V · ${amps}`;
   } else if (st.state === "balance") {
     icon = "⚖️"; title = `셀 밸런싱 — Cell ${st.cells.join(", ")} 방전`; sub = "셀 전압을 맞추는 정상 동작입니다 (고장 아님)";
   } else if (st.state === "idle") {
-    icon = "✅"; title = PHASE_TEXT[phase] ?? "대기 — 충방전 출력 꺼짐"; sub = `팩 ${pack ?? "--"} V · 이상 없음`;
+    icon = "✅"; title = PHASE_TEXT[phase] ?? "대기 — 충방전 출력 꺼짐"; sub = `팩 ${pack ?? "--"} V · ${amps} · 이상 없음`;
   } else if (st.state === "stale") {
     icon = "📡"; title = "데이터 수신 중단"; sub = "엣지 또는 브로커 연결을 확인하세요";
   } else {

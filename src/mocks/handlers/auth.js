@@ -1,15 +1,11 @@
-// [인증 미구현 — 팀 결정 2026-11-25] 인증은 팀 결정으로 미구현. 이 파일은 나중에 인증을 도입할 때 쓴다 (지우면 다시 만들어야 한다).
-// Gateway 연결 모드는 VITE_AUTH_MODE=off 라 화면에 나오지 않는다. 목업·발표 백업 모드(VITE_AUTH_MODE=on)에서만 목업 로그인으로 보인다.
-// README "로그인 우회" 참고.
-// 인증 목업 — [v0.1 미정의 — 팀 확인 필요] v0.1 4장에 로그인 경로가 없다. 아래는 제안 경로·형식이다.
-//   POST /api/v1/auth/login   { username, password } → 200 { token, expires_at }
+// 인증 목업 (개발 서버 전용 — 운영 빌드에는 들어가지 않는다). 형식은 Gateway(계약 F)와 같다.
+//   POST /api/v1/auth/login   { username, password } → 200 { access_token, token_type: "Bearer", user: { username, role } }
 //   POST /api/v1/auth/logout  → 204
-//   GET  /api/v1/auth/me      → 200 { username, role }
+//   GET  /api/v1/auth/me      → 200 { user: { username, role }, expires_at }
 //   실패는 v0.1 6장 형식: 401 { error: { code: "UNAUTHORIZED", message } }
 //
-// 목업 전용 단순화 (실제 Gateway 는 다르게 해야 한다 — README "Gateway 가 나오면 바꿀 것")
+// 목업 전용 단순화 (실제 Gateway 는 admin_users 테이블의 비밀번호 해시와 비교하고 HS256 으로 서명한다)
 //   - 계정은 .env.development 의 VITE_MOCK_ADMIN_ID / VITE_MOCK_ADMIN_PW. 해시 없이 평문 비교한다.
-//     실제 Gateway 는 설정 파일의 비밀번호 해시(Argon2id 또는 bcrypt)와 비교한다.
 //   - 토큰은 서명 없는 가짜 JWT(alg: "none")다. 서명 키는 프론트에 두지 않는다. 발급·검증은 Gateway 책임.
 //   - 다른 핸들러(rest.js, ws.js)는 토큰을 검사하지 않는다. 그래서 목업에서는 로그인 없이도 API 가 응답한다.
 //     /auth/me 만 Authorization 헤더가 없으면 401 을 준다 (토큰 payload 를 읽기만 하고 서명·만료는 보지 않는다).
@@ -18,7 +14,7 @@ import { http, HttpResponse } from "msw/http";
 const API = (import.meta.env.VITE_API_BASE_URL ?? "http://localhost:3000/api/v1").replace(/\/$/, "");
 const ADMIN_ID = import.meta.env.VITE_MOCK_ADMIN_ID;
 const ADMIN_PW = import.meta.env.VITE_MOCK_ADMIN_PW;
-const TOKEN_TTL_S = 8 * 3600;   // [v0.1 미정의 — 팀 확인 필요] 토큰 유효 시간. 임시 8시간
+const TOKEN_TTL_S = 12 * 3600;   // Gateway 와 같은 12시간
 
 const fail = (status, code, message, detail) =>
   HttpResponse.json({ error: { code, message, ...(detail ? { detail } : {}) } }, { status });
@@ -56,7 +52,7 @@ export const authHandlers = [
       return unauthorized("아이디 또는 비밀번호가 올바르지 않습니다.");
     }
     const expMs = Date.now() + TOKEN_TTL_S * 1000;
-    return HttpResponse.json({ token: mockToken(username, expMs), expires_at: new Date(expMs).toISOString() });
+    return HttpResponse.json({ access_token: mockToken(username, expMs), token_type: "Bearer", user: { username, role: "admin" } });
   }),
 
   http.post(`${API}/auth/logout`, () => new HttpResponse(null, { status: 204 })),
@@ -66,7 +62,7 @@ export const authHandlers = [
     if (!m) return unauthorized("인증 토큰이 없습니다.");
     try {
       const payload = fromB64url(m[1].split(".")[1]);
-      return HttpResponse.json({ username: payload.sub, role: payload.role });
+      return HttpResponse.json({ user: { username: payload.sub, role: payload.role }, expires_at: payload.exp ? new Date(payload.exp * 1000).toISOString() : null });
     } catch {
       return unauthorized("토큰 형식이 올바르지 않습니다.");
     }
