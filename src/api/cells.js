@@ -61,6 +61,21 @@ export function getDeviceHealth(deviceId) {
   return api.get(`/devices/${deviceId}/health`);
 }
 
+/**
+ * 자가진단(selftest_report_v1) 이력 — GET /devices/{id}/health-reports, GET /runs/{id}/health-reports.
+ * params: { result: PASS|WARN|FAIL, from, to, offset, limit(≤1000) } → { total, has_more, items[{ report_hash, device_id, run_id, started_at, finished_at, result, received_at }] }
+ */
+export function getDeviceHealthReports(deviceId, params = {}) {
+  return api.get(`/devices/${encodeURIComponent(deviceId)}/health-reports`, { params });
+}
+export function getRunHealthReports(runId, params = {}) {
+  return api.get(`/runs/${encodeURIComponent(runId)}/health-reports`, { params });
+}
+/** 자가진단 상세 — GET /health-reports/{report_hash} → 위 항목 + payload(checks 포함) */
+export function getHealthReport(hash) {
+  return api.get(`/health-reports/${encodeURIComponent(hash)}`);
+}
+
 /** 이벤트 — 명세서 4.4 GET /events */
 export function getEvents(params = {}) {
   return api.get("/events", { params });
