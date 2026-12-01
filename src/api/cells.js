@@ -66,17 +66,40 @@ export function getEvents(params = {}) {
   return api.get("/events", { params });
 }
 
-/** 이벤트 + AI 판정 타임라인 — 명세서 4.4 GET /runs/{run_id}/timeline */
-export function getTimeline(runId) {
-  return api.get(`/runs/${runId}/timeline`);
+/**
+ * 타임라인 항목 1건 → { type, id, at, data }.
+ * [v0.1 미정의 — 팀 확인 필요] v0.1 4.4 는 "이벤트와 AI 판정을 시간순으로 합쳐" 라고만 하고 예시가 없다.
+ *   - 실제 Gateway(develop): { type: "event"|"ai_prediction"|"ai_result", id, timestamp_utc, data: {…} }
+ *   - 우리 목업(MSW):        { kind: "event", ...FaultEvent }  (평평한 형태)
+ * 둘 다 받는다. data 가 객체로 있으면 Gateway 형태로 본다.
+ */
+export function normalizeTimelineItem(it) {
+  if (it && typeof it.data === "object" && it.data !== null && "type" in it) {
+    return { type: it.type, id: it.id, at: it.timestamp_utc, data: it.data };
+  }
+  const { kind, occurred_at, timestamp_utc, ...rest } = it ?? {};
+  return {
+    type: kind ?? "event",
+    id: rest.event_id ?? rest.prediction_id ?? rest.result_id,
+    at: occurred_at ?? timestamp_utc,
+    data: rest,
+  };
 }
 
-/** 열화 추세 (제안) — 명세서 4.6 */
+/** 이벤트 + AI 판정 타임라인 — 명세서 4.4 GET /runs/{run_id}/timeline. res.data.items 는 normalizeTimelineItem 형태, 시각순 */
+export async function getTimeline(runId) {
+  const res = await api.get(`/runs/${runId}/timeline`);
+  const items = (res.data?.items ?? []).map(normalizeTimelineItem)
+    .sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
+  return { ...res, data: { ...res.data, items } };
+}
+
+/** 열화 추세 — 명세서 4.6 GET /devices/{device_id}/degradation. 팩·셀별 최신 결과 { device_id, count, items[] } */
 export function getDegradation(deviceId) {
   return api.get(`/devices/${deviceId}/degradation`);
 }
 
-/** 잔여 수명 (제안) — 명세서 4.6 */
+/** 잔여 수명 — 명세서 4.6 GET /devices/{device_id}/rul. 팩·셀별 최신 결과 { device_id, count, items[] } */
 export function getRul(deviceId) {
   return api.get(`/devices/${deviceId}/rul`);
 }

@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { useCellData } from "../hooks/useCellData";
-import { getTelemetry } from "../api/cells";
+import { getAggregate, getTelemetry } from "../api/cells";
 import TimeSeriesChart from "../components/TimeSeriesChart";
 import { qualityText, tripText } from "../hooks/cellStatus";
 
@@ -19,15 +19,17 @@ const STATUS_LABEL = {
 
 const fmt = (v, d = 2) => (v == null ? "--" : v.toFixed(d));
 
-export default function CellDetailPage({ runId }) {
+export default function CellDetailPage({ deviceId, runId }) {
   const { cells, summary, run, trip, stale, loading } = useCellData(runId);
   const [range, setRange] = useState("1h");   // 10m / 1h / 6h / 24h
+  // run: 지금 실험만 (GET /runs/{id}/telemetry) · device: 장비 전체, run 을 넘어서 (GET /telemetry/aggregate, 명세서 4.3)
+  const [scope, setScope] = useState("run");
   // 요청한 기간(from~to, epoch ms)을 같이 들고 있어야 x축이 "선택한 기간" 전체를 그린다
   const [history, setHistory] = useState({ items: [], from: null, to: null });
 
   // 장기 시계열은 DB(InfluxDB)에서 기간 단위로 받는다 — 명세서 4.3
   useEffect(() => {
-    if (!runId) return;
+    if (!runId || (scope === "device" && !deviceId)) return;
     let cancelled = false;
     const to = Date.now();
     const from = to - RANGE_MS[range];
@@ -36,21 +38,37 @@ export default function CellDetailPage({ runId }) {
     const bucket = BUCKET_MS[RANGE_RESOLUTION[range]];
     const qFrom = Math.ceil(from / bucket) * bucket;
     const qTo = Math.floor(to / bucket) * bucket - 1;
-    getTelemetry(runId, {
+    const params = {
       from: new Date(qFrom).toISOString(), to: new Date(qTo).toISOString(),
       resolution: RANGE_RESOLUTION[range], limit: 2000,
-    })
-      .then((r) => { if (!cancelled) setHistory({ items: r.data.items ?? [], from, to }); })
-      .catch(() => { if (!cancelled) setHistory({ items: [], from, to }); });
+    };
+    // aggregate 는 raw 를 받지 않는다. RANGE_RESOLUTION 은 모두 묶음(1s 이상)이라 그대로 쓴다
+    const req = scope === "device"
+      ? getAggregate({ device_id: deviceId, ...params })
+      : getTelemetry(runId, params);
+    req
+      .then((r) => { if (!cancelled) setHistory({ items: r.data.items ?? [], from, to, error: null }); })
+      .catch((e) => { if (!cancelled) setHistory({ items: [], from, to, error: e.message }); });
     return () => { cancelled = true; };
-  }, [runId, range]);
+  }, [runId, deviceId, range, scope]);
 
   if (loading) return <div className="p-6 text-slate-500">불러오는 중…</div>;
+  const scopeLabel = scope === "device" ? `장비 전체 ${deviceId}, DB` : "DB";
 
   return (
     <div className="p-6">
       <div className="flex items-center justify-between mb-4">
         <h1 className="text-2xl font-bold text-slate-800">셀 상태 — {runId ?? "run 미선택"}</h1>
+        <div className="flex items-center gap-2">
+        <div className="flex text-sm border rounded overflow-hidden" role="group" aria-label="조회 범위">
+          {[["run", "현재 실험"], ["device", "장비 전체"]].map(([k, label]) => (
+            <button key={k} onClick={() => setScope(k)}
+              title={k === "device" ? "여러 실험(run)에 걸친 장기 추세 — GET /telemetry/aggregate" : "지금 실험(run)만 — GET /runs/{id}/telemetry"}
+              className={`px-2 py-1 ${scope === k ? "bg-slate-800 text-white" : "bg-white text-slate-600"}`}>
+              {label}
+            </button>
+          ))}
+        </div>
         <select
           value={range}
           onChange={(e) => setRange(e.target.value)}
@@ -61,6 +79,7 @@ export default function CellDetailPage({ runId }) {
           <option value="6h">최근 6시간</option>
           <option value="24h">최근 24시간</option>
         </select>
+        </div>
       </div>
 
       {trip && (
@@ -118,9 +137,11 @@ export default function CellDetailPage({ runId }) {
 
       {/* 장기 그래프 — 전부 DB 기반 */}
       <div className="bg-white rounded p-4">
-        <div className="text-sm font-semibold text-slate-700 mb-2">셀 전압 추이 (DB)</div>
+        <div className="text-sm font-semibold text-slate-700 mb-2">셀 전압 추이 ({scopeLabel})</div>
         {history.items.length === 0 ? (
-          <div className="text-sm text-slate-400 py-12 text-center">데이터 없음</div>
+          <div className="text-sm text-slate-400 py-12 text-center">
+            {history.error ? `불러오지 못했습니다: ${history.error}` : "데이터 없음"}
+          </div>
         ) : (
           <TimeSeriesChart
             items={history.items} field="cell_voltage_v" unit="V"
@@ -132,7 +153,7 @@ export default function CellDetailPage({ runId }) {
       {/* 온도 추이 — 같은 응답(추가 요청 없음). TRIPPED(과온도)와 HEAT 구간이 전압보다 뚜렷하게 보인다 */}
       {history.items.length > 0 && (
         <div className="bg-white rounded p-4 mt-4">
-          <div className="text-sm font-semibold text-slate-700 mb-2">셀 온도 추이 (DB)</div>
+          <div className="text-sm font-semibold text-slate-700 mb-2">셀 온도 추이 ({scopeLabel})</div>
           <TimeSeriesChart
             items={history.items} field="cell_temperature_c" unit="°C"
             xMode="absolute" from={history.from} to={history.to}

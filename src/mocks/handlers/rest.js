@@ -15,7 +15,7 @@
 import { delay } from "msw";
 import { http, HttpResponse } from "msw/http";
 import {
-  DEVICE_ID, RUN_ID, mockDevice, mockEvents, getMockRun, syncToNow,
+  DEVICE_ID, PACK_ID, RUN_ID, mockDevice, mockEvents, getMockRun, syncToNow,
 } from "../../api/mockData";
 import { scenario } from "../scenarios";
 
@@ -340,6 +340,116 @@ function events(q) {
   return page(list, q);
 }
 
+/**
+ * 4.3 telemetry/aggregate — run 을 넘어선 장기 조회. 실제 Gateway(develop) 형태:
+ * { device_id, pack_id, resolution, agg, items[], has_more }. from·to 필수, raw 불가, 기본 1m.
+ * 목업은 run 이 하나뿐이라 같은 샘플을 같은 규칙으로 묶는다 (telemetry() 재사용).
+ */
+function aggregate(q) {
+  const deviceId = q.get("device_id") || null;
+  const packId = q.get("pack_id") || null;
+  if (!deviceId && !packId) throw invalid("device_id", "device_id | pack_id", "device_id 또는 pack_id 가 필요합니다.");
+  if (!q.get("from") || !q.get("to")) throw invalid("from", "ISO 8601 UTC", "from·to 는 필수입니다.");
+  const qq = new URLSearchParams(q);
+  if (!qq.get("resolution")) qq.set("resolution", "1m");
+  if (qq.get("resolution") === "raw") throw invalid("resolution", "1s | 10s | 1m | 5m", "aggregate 는 raw 를 받지 않습니다.");
+  const match = (!deviceId || deviceId === DEVICE_ID) && (!packId || packId === PACK_ID);
+  const body = telemetry(qq);
+  return {
+    device_id: deviceId, pack_id: packId, resolution: body.resolution, agg: body.agg,
+    items: match ? body.items : [], has_more: match && body.has_more,
+  };
+}
+
+// ── 4.6 서버 AI 결과 (열화 추세 · 잔여 수명) ─────────────────
+// 실제 Gateway(develop) 의 응답 형태를 따른다 (v0.1 예시와 다르다):
+//   degradation: { device_id, count, items: [{ result_id, device_id, run_id, model_version, analyzed_at, ...ai_result_v1.degradation }] }
+//   rul:         { device_id, count, items: [{ ..., pack_id, cell_id, remaining_cycles, confidence_interval{lower,upper,level},
+//                                              soh_pct, esr_ratio, current_cycle, unit, eol_soh, source, note }] }
+// 값: 14일, 12시간마다 분석 구간 1개. 셀 3 이 가장 빨리 열화한다 (목업 시나리오의 셀 3 ESR·HEAT 와 같은 셀).
+const AI_DAYS = 14;
+const AI_STEP_MS = 12 * 36e5;
+const CYCLES_PER_DAY = 144;                  // 10분 충방전 1주기
+const SOH_FADE_PER_DAY = [0.12, 0.15, 0.55, 0.10];   // %/일
+const ESR_RISE_PER_DAY = [0.30, 0.35, 1.60, 0.25];   // %/일
+const EOL_SOH = 0.8;
+let aiCache = null;
+
+function mockAiResults() {
+  if (aiCache) return aiCache;
+  const analyzedMs = Math.floor(Date.now() / 36e5) * 36e5;   // 매시 정각에 분석했다고 본다
+  const analyzed_at = new Date(analyzedMs).toISOString();
+  const startMs = analyzedMs - AI_DAYS * 864e5;
+  const n = (AI_DAYS * 864e5) / AI_STEP_MS;
+
+  const degradation = [0, 1, 2, 3].map((i) => {
+    const points = Array.from({ length: n }, (_, k) => {
+      const days = (k * AI_STEP_MS) / 864e5;
+      const wobble = Math.sin(k * 1.7 + i);   // 측정 흔들림 (재현 가능)
+      const soh = 100 - SOH_FADE_PER_DAY[i] * days + 0.15 * wobble;
+      const esrChange = ESR_RISE_PER_DAY[i] * days + 0.3 * wobble;
+      const at = startMs + k * AI_STEP_MS;
+      const esr = 0.030 * (1 + esrChange / 100);
+      return {
+        run_id: RUN_ID,
+        start_at: new Date(at).toISOString(),
+        end_at: new Date(at + 6e5).toISOString(),
+        regime: k % 2 ? "charge" : "discharge",
+        cell: i + 1,
+        rel_capacitance: round(soh / 100, 4),
+        rel_esr: round(1 + esrChange / 100, 4),
+        esr_jump_mv: round(esr * 1000, 1),   // 1 A 계단 기준
+        soh_pct: round(soh, 2),
+        esr_change_pct: round(esrChange, 2),
+        capacitance_f: round(5.0 * soh / 100, 3),
+        esr_ohm: round(esr, 5),
+      };
+    });
+    return {
+      result_id: `air-deg-${PACK_ID}-c${i + 1}`,
+      device_id: DEVICE_ID,
+      run_id: RUN_ID,
+      model_version: "degr-sc-v1.0.0",
+      analyzed_at,
+      pack_id: PACK_ID,
+      source: ["measured", "synthetic"],
+      estimated_at: analyzed_at,
+      cell: i + 1,
+      basis: "charge_discharge_segments",
+      latest: points[points.length - 1],
+      n_points: points.length,
+      points,
+    };
+  });
+
+  const rul = degradation.map((d, i) => {
+    const soh = d.latest.soh_pct;
+    const fadePerCycle = SOH_FADE_PER_DAY[i] / CYCLES_PER_DAY;
+    const cycles = Math.max(0, Math.round((soh - EOL_SOH * 100) / fadePerCycle));
+    return {
+      result_id: `air-rul-${PACK_ID}-c${i + 1}`,
+      device_id: DEVICE_ID,
+      run_id: RUN_ID,
+      model_version: "rul-sc-v1.0.0",
+      analyzed_at,
+      pack_id: PACK_ID,
+      cell_id: i + 1,
+      remaining_cycles: cycles,
+      confidence_interval: { lower: Math.round(cycles * 0.82), upper: Math.round(cycles * 1.24), level: 0.95 },
+      soh_pct: soh,
+      esr_ratio: d.latest.rel_esr,
+      current_cycle: AI_DAYS * CYCLES_PER_DAY,
+      unit: "cycles",
+      eol_soh: EOL_SOH,
+      source: null,   // Gateway 는 payload.results.source 를 넣지만 ai_result_v1 스키마상 항상 비어 있다
+      note: "모델 기반 잔여 수명 추정값입니다.",
+    };
+  });
+
+  aiCache = { degradation, rul };
+  return aiCache;
+}
+
 // ── 핸들러 ──────────────────────────────────────────────────
 export const restHandlers = [
   // ?__delay=ms — 응답을 반환하지 않으면 다음 핸들러로 넘어간다
@@ -429,6 +539,8 @@ export const restHandlers = [
     return HttpResponse.json(samples[samples.length - 1]);
   })),
 
+  http.get(`${API}/telemetry/aggregate`, route(({ request }) => HttpResponse.json(aggregate(query(request))))),
+
   // 4.4 이벤트
   http.get(`${API}/events`, route(({ request }) => HttpResponse.json(events(query(request))))),
 
@@ -442,5 +554,18 @@ export const restHandlers = [
       .sort(byTime)
       .map((e) => ({ kind: "event", ...withoutPayload(e) }));
     return HttpResponse.json({ run_id: params.runId, items });
+  })),
+
+  // 4.6 서버 AI 결과 — 팩·셀별 최신 1건씩
+  http.get(`${API}/devices/:deviceId/degradation`, route(({ params }) => {
+    assertDevice(params.deviceId);
+    const items = mockAiResults().degradation;
+    return HttpResponse.json({ device_id: DEVICE_ID, count: items.length, items });
+  })),
+
+  http.get(`${API}/devices/:deviceId/rul`, route(({ params }) => {
+    assertDevice(params.deviceId);
+    const items = mockAiResults().rul;
+    return HttpResponse.json({ device_id: DEVICE_ID, count: items.length, items });
   })),
 ];

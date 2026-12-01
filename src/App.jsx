@@ -4,8 +4,11 @@ import CellDetailPage from "./pages/CellDetailPage";
 import ControlPage from "./pages/ControlPage";
 import AiPage from "./pages/AiPage";
 import ModelsPage from "./pages/ModelsPage";
+import EventsPage from "./pages/EventsPage";
+import TrendPage from "./pages/TrendPage";
 import AlertToaster from "./components/AlertToaster";
 import FaultFlash from "./components/FaultFlash";
+import DeviceHealthBadge from "./components/DeviceHealthBadge";
 import { useFaultAlerts } from "./hooks/useFaultAlerts";
 import LoginPage from "./pages/LoginPage";
 import { useSession } from "./auth/useSession";
@@ -42,7 +45,9 @@ async function onLogout() {
 const TABS = [
   ["overview", "개요"],
   ["cells", "셀 상태"],
+  ["events", "이벤트"],
   ["ai", "AI 판정"],
+  ["trend", "열화·수명"],
   ["models", "모델·OTA"],
   ["control", "제어"],
 ];
@@ -87,6 +92,8 @@ function Dashboard({ authOff = false }) {
         <span className="ml-auto text-xs text-slate-400">
           {deviceId ? `${deviceId} / ${runId}` : "장비 확인 중…"}
         </span>
+        {/* 연결 상태 배지 — 명세서 8장(마지막 수신 시각으로 연결 상태), GET /devices/{id}/health */}
+        {deviceId && <DeviceHealthBadge deviceId={deviceId} />}
         {authOff ? (
           <span className="text-xs px-2 py-0.5 rounded bg-amber-100 text-amber-800" title="VITE_AUTH_MODE=off — 개발 전용 인증 우회">
             개발 모드 (인증 꺼짐)
@@ -113,6 +120,10 @@ function Dashboard({ authOff = false }) {
         <AiPage deviceId={deviceId} liveCount={alerts.length} />
       ) : tab === "models" ? (
         <ModelsPage deviceId={deviceId} />
+      ) : tab === "events" ? (
+        <EventsPage deviceId={deviceId} runId={runId} />
+      ) : tab === "trend" ? (
+        <TrendPage deviceId={deviceId} />
       ) : (
         <CellDetailPage deviceId={deviceId} runId={runId} />
       )}

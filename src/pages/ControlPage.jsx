@@ -105,7 +105,7 @@ export default function ControlPage({ deviceId, runId }) {
       try {
         const [latest, results] = await Promise.all([getLatestTelemetry(runId), getCommandResults(deviceId)]);
         if (cancelled) return;
-        setStatus(latest.data?.item ?? null);
+        setStatus(latest.data ?? null);   // getLatestTelemetry 가 {item} 래핑을 이미 풀어 준다 (api/cells.js unwrapLatest)
         setAcks(results.data?.items ?? []);
       } catch { /* 일시적 실패는 다음 주기에 다시 */ }
     };

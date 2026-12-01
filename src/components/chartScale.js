@@ -16,6 +16,13 @@ export function formatKst(ms, withSeconds) {
   return new Date(ms + KST_OFFSET_MS).toISOString().slice(11, withSeconds ? 19 : 16);
 }
 
+/** UTC epoch ms(또는 ISO 문자열) → KST "MM-DD HH:mm:ss". 이벤트 목록·카드의 시각 표시용 */
+export function formatKstDateTime(t) {
+  const ms = typeof t === "number" ? t : Date.parse(t ?? "");
+  if (!Number.isFinite(ms)) return "--";
+  return new Date(ms + KST_OFFSET_MS).toISOString().slice(5, 19).replace("T", " ");
+}
+
 /**
  * x축 눈금 [{ t: epoch ms, label }] — 최대 MAX_TICKS 개.
  * - relative: 오른쪽 끝(to)을 "지금"으로, 거기서 step 만큼 앞으로. "-5분 … -1분, 지금" / "-30s"
