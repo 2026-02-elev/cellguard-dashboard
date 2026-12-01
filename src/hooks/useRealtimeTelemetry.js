@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
-import { wsUrl } from "../api/wsUrl";
+import { authedWsUrl, isAuthClose } from "../api/wsUrl";
+import { getMe } from "../api/auth";
 import { getTelemetry } from "../api/cells";
 import { mergeSeries } from "./mergeSeries";
 
@@ -120,7 +121,7 @@ export function useRealtimeTelemetry({ deviceId, runId } = {}) {
 
       const connect = () => {
         if (closed) return;
-        const ws = new WebSocket(wsUrl());
+        const ws = new WebSocket(authedWsUrl());   // ?token=<JWT> (계약 F)
         wsRef.current = ws;
 
         ws.onopen = () => {
@@ -150,10 +151,12 @@ export function useRealtimeTelemetry({ deviceId, runId } = {}) {
           update((v) => ({ ...v, latest: d, series: mergeSeries(v.series, [d], WINDOW_SEC) }));
         };
 
-        ws.onclose = () => {
+        ws.onclose = (e) => {
           // 정리(cleanup)로 닫힌 이전 소켓의 close 가 늦게 와서 새 소켓의 연결 상태를 덮지 않게
           if (closed) return;
           setConnected(false);
+          // 인증 실패로 닫혔으면 /auth/me 로 확인 → 401 이면 client.js 가 세션을 지우고 로그인 화면으로 간다
+          if (isAuthClose(e.code)) getMe().catch(() => {});
           // 지수 백오프: 1s → 2s → 4s … 최대 15s
           const delay = Math.min(1000 * 2 ** retryRef.current, 15000);
           retryRef.current += 1;

@@ -1,6 +1,5 @@
-// [인증 미구현 — 팀 결정 2026-11-25] 인증은 팀 결정으로 미구현. 이 파일은 나중에 인증을 도입할 때 쓴다 (지우면 다시 만들어야 한다).
-// Gateway 연결 모드는 VITE_AUTH_MODE=off 라 화면에 나오지 않는다. 목업·발표 백업 모드(VITE_AUTH_MODE=on)에서만 목업 로그인으로 보인다.
-// README "로그인 우회" 참고.
+// 관리자 로그인 (명세 2.1·6.1, 계약 F). Gateway POST /api/v1/auth/login 이 JWT 를 발급한다.
+// 관리자 계정은 Gateway 의 scripts/create-admin.js 로 만든다 (회원가입 화면 없음).
 import { useState } from "react";
 import { login } from "../api/auth";
 import { setSession } from "../auth/session";
@@ -18,10 +17,11 @@ export default function LoginPage() {
     setError(null);
     try {
       const res = await login(username.trim(), password);
-      setSession(res.data);   // { token, expires_at }
+      setSession(res.data);   // { access_token, token_type: "Bearer", user: { username, role } }
     } catch (err) {
       // v0.1 6장 오류 형식의 message 를 그대로 보여준다 (client.js 가 err.message 로 꺼내 둔다)
-      setError(err.message);
+      setError(err.status === 429 ? `${err.message} (로그인 시도가 너무 많습니다. 잠시 뒤 다시 시도하세요)`
+        : err.code === "NETWORK_ERROR" ? `서버에 연결하지 못했습니다: ${err.message}` : err.message);
       setPassword("");
       setSubmitting(false);
     }

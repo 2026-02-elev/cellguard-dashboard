@@ -12,17 +12,16 @@ import DeviceHealthBadge from "./components/DeviceHealthBadge";
 import { useFaultAlerts } from "./hooks/useFaultAlerts";
 import LoginPage from "./pages/LoginPage";
 import { useSession } from "./auth/useSession";
-import { clearSession } from "./auth/session";
+import { clearSession, getSession } from "./auth/session";
 import { getMe, logout } from "./api/auth";
 import { useActiveRun } from "./hooks/useActiveRun";
 
-// [인증 미구현 — 팀 결정 2026-11-25] 인증은 팀 결정으로 미구현(v0.1 8장 #2 "1차 미적용"). Gateway 에 /auth/* 가 없다.
-// 아래 로그인 분기(LoginPage·useSession·getMe·로그아웃)는 나중에 인증을 도입할 때 쓰려고 남겨 둔다.
-// Gateway 연결 모드는 VITE_AUTH_MODE=off 라 화면에 나오지 않는다. 목업·발표 백업 모드(on)에서만 목업 로그인으로 보인다.
+// 인증 (명세 2.1·6.1, 계약 F): 등록된 관리자만 로그인한다. Gateway 가 JWT(12시간)를 발급하고,
+// REST 는 Authorization: Bearer, WS 는 ?token= 으로 붙인다. 401 이면 세션을 지우고 로그인 화면으로 돌아간다.
 //
-// 인증 우회 — 개발 전용. VITE_AUTH_MODE=off 면 로그인 화면을 건너뛴다.
+// 인증 우회 — 개발 전용. VITE_AUTH_MODE=off 면 로그인 화면을 건너뛴다 (AUTH_REQUIRED=false 인 로컬 Gateway 용).
 // import.meta.env.DEV 가 false 인 프로덕션 빌드에서는 항상 false 로 고정되므로 VITE_AUTH_MODE 값과 무관하게 영향이 없다.
-// 인증을 도입하기로 하면 VITE_AUTH_MODE=on 으로 되돌린다 (지금은 계획 없음). README "실행 모드" 참고.
+// README "실행 모드" 참고.
 const AUTH_OFF = import.meta.env.DEV && import.meta.env.VITE_AUTH_MODE === "off";
 
 // 로그인 전에는 대시보드(개요·셀 상태)를 아예 렌더하지 않는다 → WS·REST 폴링도 시작되지 않는다.
@@ -55,10 +54,11 @@ const TABS = [
 // react-router 를 쓴다면 Routes 로 바꾸세요. 여기서는 의존성 없이 탭 전환.
 function Dashboard({ authOff = false }) {
   const [tab, setTab] = useState("overview");
-  const [me, setMe] = useState(null);   // { username, role } — GET /auth/me
+  const [me, setMe] = useState(() => getSession()?.user ?? null);   // { username, role } — 로그인 응답, 이어서 GET /auth/me
 
   useEffect(() => {
-    if (authOff) return;                // 인증 우회 중에는 /auth/me 를 부르지 않는다 (Gateway 에 없다)
+    if (authOff) return;                // 인증 우회 중에는 /auth/me 를 부르지 않는다
+    // 새로고침 뒤에도 토큰이 아직 유효한지 서버에 확인한다 (401 → client.js 가 세션을 지운다 → 로그인 화면)
     let cancelled = false;
     getMe()
       .then((r) => { if (!cancelled) setMe(r.data); })

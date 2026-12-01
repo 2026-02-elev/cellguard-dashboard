@@ -1,45 +1,71 @@
-// [인증 미구현 — 팀 결정 2026-11-25] 인증은 팀 결정으로 미구현. 이 파일은 나중에 인증을 도입할 때 쓴다 (지우면 다시 만들어야 한다).
-// Gateway 연결 모드는 VITE_AUTH_MODE=off 라 화면에 나오지 않는다. 목업·발표 백업 모드(VITE_AUTH_MODE=on)에서만 목업 로그인으로 보인다.
-// README "로그인 우회" 참고.
-// 로그인 세션(토큰) 저장소. 메모리 + localStorage.
-// - localStorage 는 새로고침 뒤에도 로그인을 유지하려고 쓴다 (키 cg_token 은 client.js 가 Bearer 로 붙인다).
+// 로그인 세션(관리자 JWT) 저장소. 메모리 + localStorage. (명세 2.1·6.1, 계약 F)
+// - 로그인 응답 { access_token, token_type: "Bearer", user: { username, role } } 를 저장한다.
+// - localStorage 는 새로고침 뒤에도 로그인을 유지하려고 쓴다 (키 cg_token 은 client.js 가 Bearer 로, WS 는 ?token= 으로 붙인다).
 // - 메모리 값이 기준이고, 아래 경우에는 세션을 지운다 → App 이 로그인 화면을 보여준다.
-//     expires_at 이 지남 / localStorage 의 토큰이 지워지거나 바뀜(개발자 도구·다른 탭) / API 가 401
-// - 토큰 내용을 해석하지 않는다. 서명·권한 검증은 Gateway 책임이고, 프론트는 expires_at 만 본다.
+//     만료 시각이 지남 / localStorage 의 토큰이 지워지거나 바뀜(개발자 도구·다른 탭) / API 가 401
+// - 만료 시각은 JWT payload 의 exp 만 읽어서 정한다(서명은 검증하지 않는다 — 서명·권한 검증은 Gateway 책임).
+//   exp 를 못 읽으면 만료 판정은 서버(401)에 맡긴다.
 
 const TOKEN_KEY = "cg_token";
 const EXPIRES_KEY = "cg_token_expires_at";
+const USER_KEY = "cg_user";
 const CHECK_MS = 1000;
 
 const listeners = new Set();
-let current = null;   // { token, expiresAt } | null — useSyncExternalStore 용으로 바뀔 때만 새 객체
+let current = null;   // { token, expiresAt, user } | null — useSyncExternalStore 용으로 바뀔 때만 새 객체
 let timer = null;
 
 const isExpired = (s, now = Date.now()) => {
-  if (!s?.expiresAt) return false;            // 서버가 만료 시각을 주지 않으면 만료 판정은 서버(401)에 맡긴다
+  if (!s?.expiresAt) return false;
   const ms = Date.parse(s.expiresAt);
   return Number.isFinite(ms) && ms <= now;
 };
 
+/** JWT payload 의 exp(초) → ISO 문자열. 형식이 다르면 null */
+function jwtExpiry(token) {
+  try {
+    const part = token.split(".")[1];
+    if (!part) return null;
+    const bin = atob(part.replace(/-/g, "+").replace(/_/g, "/"));
+    const payload = JSON.parse(new TextDecoder().decode(Uint8Array.from(bin, (c) => c.charCodeAt(0))));
+    return Number.isFinite(payload?.exp) ? new Date(payload.exp * 1000).toISOString() : null;
+  } catch {
+    return null;
+  }
+}
+
+function readUser() {
+  try {
+    return JSON.parse(localStorage.getItem(USER_KEY) ?? "null");
+  } catch {
+    return null;
+  }
+}
+
 function readStorage() {
   const token = localStorage.getItem(TOKEN_KEY);
-  return token ? { token, expiresAt: localStorage.getItem(EXPIRES_KEY) } : null;
+  return token ? { token, expiresAt: localStorage.getItem(EXPIRES_KEY), user: readUser() } : null;
 }
 
 const emit = () => listeners.forEach((fn) => fn());
 
-/** 로그인 응답 { token, expires_at } 을 저장한다 */
-export function setSession({ token, expires_at }) {
-  localStorage.setItem(TOKEN_KEY, token);
-  if (expires_at) localStorage.setItem(EXPIRES_KEY, expires_at);
+/** 로그인 응답 { access_token, token_type, user } 를 저장한다 */
+export function setSession({ access_token, user = null }) {
+  if (!access_token) throw new Error("로그인 응답에 access_token 이 없습니다.");
+  const expiresAt = jwtExpiry(access_token);
+  localStorage.setItem(TOKEN_KEY, access_token);
+  if (expiresAt) localStorage.setItem(EXPIRES_KEY, expiresAt);
   else localStorage.removeItem(EXPIRES_KEY);
-  current = { token, expiresAt: expires_at ?? null };
+  if (user) localStorage.setItem(USER_KEY, JSON.stringify(user));
+  else localStorage.removeItem(USER_KEY);
+  current = { token: access_token, expiresAt, user };
   emit();
 }
 
 export function clearSession() {
   localStorage.removeItem(TOKEN_KEY);
   localStorage.removeItem(EXPIRES_KEY);
+  localStorage.removeItem(USER_KEY);
   if (current) {
     current = null;
     emit();
@@ -60,7 +86,7 @@ export function checkSession() {
 
 export const getSession = () => current;
 
-/** client.js 가 요청마다 부른다 */
+/** client.js 가 요청마다, WS 훅이 접속마다 부른다 */
 export const getToken = () => checkSession()?.token ?? null;
 
 /** useSyncExternalStore 구독. 구독자가 있는 동안만 1초마다 확인한다 */

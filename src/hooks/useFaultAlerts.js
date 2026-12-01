@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { wsUrl } from "../api/wsUrl";
+import { connectLive } from "../api/liveSocket";
 import { TIMELINE_EVENT_TYPES, getAiEvents } from "../api/ai";
 import { classifyEvent } from "./aiEvents";
 import { REALTIME_MODE } from "./useRealtimeTelemetry";
 
 // 엣지 AI 고장 탐지·차단을 화면 어디에 있든 바로 알린다.
 // - ws 모드: Gateway WS 의 events 토픽(type "event")을 구독한다. 개요 창 텔레메트리 소켓과 따로 연다.
+//   알림은 fault_event 만으로 띄운다. ai_prediction(WS ai 토픽)은 AI 판정 화면만 보여 준다 → 같은 고장을 두 번 알리지 않는다.
 // - poll 모드(VITE_WS_MODE=poll): 3초마다 GET /events 로 새 이벤트를 받는다.
 // - 들어올 때·재연결 때는 REST 로 최근 이벤트를 채운다(그건 토스트 없이 목록에만).
 // 토스트는 warning(탐지)·critical(차단)만 띄운다. 밸런싱 방전 신호·고장 주입·차단 해제(info)는 목록에만 남긴다.
@@ -78,33 +79,14 @@ export function useFaultAlerts(deviceId) {
       return () => { closed = true; clearTimeout(timer); reset(); };
     }
 
-    let ws = null;
-    let retry = 0;
-    let everOpened = false;
-    const connect = () => {
-      if (closed) return;
-      ws = new WebSocket(wsUrl());
-      ws.onopen = () => {
-        retry = 0;
-        ws.send(JSON.stringify({ action: "subscribe", topics: ["events"], filter: { device_id: deviceId } }));
-        if (everOpened) fetchSince(newestAt.current ?? sinceStart, true);   // 끊긴 동안 놓친 것
-        everOpened = true;
-      };
-      ws.onmessage = (e) => {
-        let msg;
-        try { msg = JSON.parse(e.data); } catch { return; }
-        if (msg.type === "event") ingest([msg.data], { toast: true });
-      };
-      ws.onclose = () => {
-        if (closed) return;
-        const delay = Math.min(1000 * 2 ** retry, 15000);
-        retry += 1;
-        setTimeout(connect, delay);
-      };
-      ws.onerror = () => { /* onclose 가 처리 */ };
-    };
-    connect();
-    return () => { closed = true; ws?.close(); reset(); };
+    const stop = connectLive({
+      topics: ["events"],
+      filter: { device_id: deviceId },
+      // 재연결이면 끊긴 동안 놓친 것을 REST 로 채운다
+      onOpen: ({ reconnected }) => { if (reconnected) fetchSince(newestAt.current ?? sinceStart, true); },
+      onMessage: (msg) => { if (msg.type === "event") ingest([msg.data], { toast: true }); },
+    });
+    return () => { closed = true; stop(); reset(); };
   }, [deviceId, fetchSince, ingest]);
 
   const dismiss = useCallback((id) => setToasts((prev) => prev.filter((t) => t.id !== id)), []);
