@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { wsUrl } from "../api/wsUrl";
-import { getAiEvents } from "../api/ai";
+import { TIMELINE_EVENT_TYPES, getAiEvents } from "../api/ai";
 import { classifyEvent } from "./aiEvents";
 import { REALTIME_MODE } from "./useRealtimeTelemetry";
 
@@ -8,17 +8,20 @@ import { REALTIME_MODE } from "./useRealtimeTelemetry";
 // - ws 모드: Gateway WS 의 events 토픽(type "event")을 구독한다. 개요 창 텔레메트리 소켓과 따로 연다.
 // - poll 모드(VITE_WS_MODE=poll): 3초마다 GET /events 로 새 이벤트를 받는다.
 // - 들어올 때·재연결 때는 REST 로 최근 이벤트를 채운다(그건 토스트 없이 목록에만).
-// 토스트는 warning(탐지)·critical(차단)만 띄운다. 밸런싱 방전 신호(info)는 목록에만 남긴다.
+// 토스트는 warning(탐지)·critical(차단)만 띄운다. 밸런싱 방전 신호·고장 주입·차단 해제(info)는 목록에만 남긴다.
+// flash: 화면 가운데 크게 띄울 알림 하나. 차단(critical)이 떠 있는 동안 뒤따라온 탐지(warning)로 바꾸지 않는다.
 
 const MAX_ALERTS = 100;
 const POLL_MS = 3000;
 const CATCHUP_MIN = 30;           // 들어올 때 최근 30분을 목록에 채운다
 const TOAST_MAX_AGE_MS = 120000;  // 재연결로 늦게 받은 이벤트는 2분 안의 것만 토스트
+const FLASH_HOLD_MS = 8000;       // 차단 알림이 떠 있는 동안은 탐지 알림으로 덮지 않는다
 
 export function useFaultAlerts(deviceId) {
   const [alerts, setAlerts] = useState([]);   // 최신이 앞
   const [toasts, setToasts] = useState([]);
   const [unread, setUnread] = useState(0);
+  const [flash, setFlash] = useState(null);   // { alert, shownAt }
   const seen = useRef(new Set());
   const newestAt = useRef(null);
 
@@ -40,12 +43,15 @@ export function useFaultAlerts(deviceId) {
     if (!loud.length) return;
     setToasts((prev) => [...loud, ...prev].slice(0, 5));
     setUnread((n) => n + loud.length);
+    const top = loud.find((a) => a.level === "critical") ?? loud[0];
+    setFlash((prev) => (prev && prev.alert.level === "critical" && top.level !== "critical" && now - prev.shownAt < FLASH_HOLD_MS
+      ? prev : { alert: top, shownAt: now }));
     if (loud.some((a) => a.level === "critical")) beep();
   }, []);
 
   const fetchSince = useCallback((from, toast) => {
     if (!deviceId) return Promise.resolve();
-    return getAiEvents(deviceId, { from, limit: 100 })
+    return getAiEvents(deviceId, { from, limit: 100, event_type: TIMELINE_EVENT_TYPES })
       .then((res) => ingest((res.data?.items ?? []).map((it) => it.payload ?? it), { toast }))
       .catch(() => { /* 목록은 다음 기회에 채운다 */ });
   }, [deviceId, ingest]);
@@ -56,7 +62,7 @@ export function useFaultAlerts(deviceId) {
     seen.current = new Set();
     newestAt.current = null;
     // 장비가 바뀌면 이전 장비의 알림은 정리(cleanup)에서 비운다
-    const reset = () => { setAlerts([]); setToasts([]); setUnread(0); };
+    const reset = () => { setAlerts([]); setToasts([]); setUnread(0); setFlash(null); };
     const sinceStart = new Date(Date.now() - CATCHUP_MIN * 60000).toISOString();
     fetchSince(sinceStart, false);
 
@@ -103,8 +109,9 @@ export function useFaultAlerts(deviceId) {
 
   const dismiss = useCallback((id) => setToasts((prev) => prev.filter((t) => t.id !== id)), []);
   const markRead = useCallback(() => setUnread(0), []);
+  const closeFlash = useCallback(() => setFlash(null), []);
 
-  return { alerts, toasts, unread, dismiss, markRead };
+  return { alerts, toasts, unread, dismiss, markRead, flash: flash?.alert ?? null, closeFlash };
 }
 
 // 차단 알림음 (짧은 두 번 삐). 사용자가 페이지를 한 번도 누르지 않았으면 브라우저가 막는다 — 그래도 토스트는 뜬다

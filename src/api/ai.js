@@ -7,8 +7,10 @@ import api from "./client";
 // 펌웨어 보호 차단도 TRIPPED 로 오는데 cause 가 없고 details.reason 에 트립 사유가 있다.
 
 const AI_EVENT_TYPES = "OBSERVABLE,TRIPPED";
+// 개요 창 이벤트 흐름용: 고장 주입 시작(COMMANDED)과 차단 해제(RESET)까지 — "고장 발생 → AI 탐지 → 차단 → 해제"
+export const TIMELINE_EVENT_TYPES = "OBSERVABLE,TRIPPED,COMMANDED,RESET";
 
-/** AI 탐지·차단 이벤트 (payload 포함) — GET /events */
+/** AI 탐지·차단 이벤트 (payload 포함) — GET /events. params.event_type 으로 종류를 바꿀 수 있다 */
 export function getAiEvents(deviceId, params = {}) {
   return api.get("/events", {
     params: { device_id: deviceId, event_type: AI_EVENT_TYPES, include_payload: true, limit: 200, ...params },

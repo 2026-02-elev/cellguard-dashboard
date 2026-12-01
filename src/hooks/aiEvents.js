@@ -65,8 +65,27 @@ export function classifyEvent(p) {
       body: `${MODEL_LABELS[d.model] ?? d.model ?? "AI"} ${d.version ?? ""} · ${MATCH_LABELS[d.match] ?? d.match ?? ""}`,
     };
   }
+  // 고장 주입 시작 (Nano 가 히터·누설·직렬저항을 켰다). 밸런싱용 누설 방전은 고장이 아니라서 뺀다
+  if (p.event_type === "COMMANDED" && INJECT_LABELS[p.fault_type]) {
+    if (p.fault_type === "LEAK" && String(d.phase ?? "").startsWith("balance")) return null;
+    return {
+      ...base, level: "info", kind: "inject",
+      title: `고장 발생 — ${cellText} ${INJECT_LABELS[p.fault_type]}`,
+      body: "하드웨어에 실제 고장을 주입했습니다. AI 가 판정하는지 지켜봅니다",
+    };
+  }
+  if (p.event_type === "RESET") {
+    return { ...base, level: "info", kind: "reset", title: "차단 해제 — 다시 운전 가능", body: "Nano 트립을 리셋했습니다" };
+  }
   return null;
 }
+
+// 주입되는 실제 고장 (하드웨어 동작 기준 이름)
+export const INJECT_LABELS = {
+  HEAT: "과열 (히터 가열)",
+  LEAK: "누설 (방전 저항 연결)",
+  ESR: "내부저항 증가 (직렬 저항 연결)",
+};
 
 /** 점수 한 줄 — { prob: 0.99 } / { score, score_v, score_t } / { z } */
 export function scoreText(scores) {

@@ -3,6 +3,8 @@ import { POLL_MS, useRealtimeTelemetry } from "../hooks/useRealtimeTelemetry";
 import { normalizeCells } from "../hooks/useCellData";
 import { judgeCells, lastOkSample, qualityText, tripInfo, tripText } from "../hooks/cellStatus";
 import TimeSeriesChart from "../components/TimeSeriesChart";
+import LiveStatus from "../components/LiveStatus";
+import { timeText } from "../hooks/aiEvents";
 
 const STATUS_BORDER = {
   normal: "border-green-500",
@@ -15,7 +17,8 @@ const REASON_COLOR = { warning: "text-amber-700", abnormal: "text-red-700", unkn
 
 const fmt = (v, digits = 2) => (v == null ? "--" : v.toFixed(digits));
 
-export default function OverviewPage({ deviceId, runId }) {
+// alerts: useFaultAlerts 목록 (App 에서 받는다) — 상태 배너의 차단 원인과 아래 "최근 이벤트"
+export default function OverviewPage({ deviceId, runId, alerts = [] }) {
   const { latest, series, connected, stale, backfill, mode, windowSec, cellCount } = useRealtimeTelemetry({ deviceId, runId });
   // poll 모드(VITE_WS_MODE=poll)는 WS 가 아니므로 배지에서 구분한다 (v0.1 6.1 폴링 대비책)
   const connectedLabel = mode === "poll" ? `REST 폴링 (${POLL_MS / 1000}초)` : "실시간 연결됨";
@@ -44,17 +47,11 @@ export default function OverviewPage({ deviceId, runId }) {
         )}
       </div>
 
-      {trip && (
-        <div role="alert" className="bg-red-600 text-white font-bold px-4 py-3 rounded mb-4">
-          {tripText(trip)} — 팩 보호 동작으로 충방전이 차단되었습니다
-        </div>
-      )}
+      {/* 지금 상태 — 차단 / 고장 발생 / 충전 / 방전 / 밸런싱 / 정상. 시연 때 멀리서도 보이게 크게 */}
+      <LiveStatus sample={latest} trip={trip} stale={stale} alerts={alerts} />
+      {trip && <span className="sr-only">{tripText(trip)}</span>}
 
-      {stale && (
-        <div className="bg-red-100 text-red-700 p-2 rounded mb-4">
-          데이터 수신 중단 — 엣지 또는 브로커 연결을 확인하세요
-        </div>
-      )}
+      <EventStrip alerts={alerts} />
 
       <div className="grid grid-cols-4 gap-4 mb-6">
         {(cells.length ? cells : Array.from({ length: 4 }, (_, i) => ({ cellId: i + 1 })))
@@ -120,6 +117,34 @@ export default function OverviewPage({ deviceId, runId }) {
           />
         </div>
       )}
+    </div>
+  );
+}
+
+// 최근 이벤트 흐름 — 고장 발생 → AI 탐지 → 차단 → 해제. 밸런싱 방전 신호는 뺀다
+const STRIP_STYLE = {
+  cutoff: "bg-red-600 text-white", trip: "bg-red-100 text-red-800", detect: "bg-amber-200 text-amber-900",
+  inject: "bg-orange-100 text-orange-800", reset: "bg-emerald-100 text-emerald-800",
+};
+const STRIP_TEXT = { cutoff: "AI 차단", trip: "펌웨어 차단", detect: "AI 탐지", inject: "고장 발생", reset: "차단 해제" };
+
+function EventStrip({ alerts }) {
+  const shown = alerts.filter((a) => a.match !== "balance").slice(0, 8);
+  if (!shown.length) return null;
+  return (
+    <div className="bg-white rounded p-4 mb-4">
+      <div className="text-sm font-semibold text-slate-700 mb-2">최근 이벤트</div>
+      <ol className="space-y-1">
+        {shown.map((a) => (
+          <li key={a.id} data-event={a.kind} className="flex items-center gap-3 text-sm">
+            <span className="text-slate-500 whitespace-nowrap w-40">{timeText(a.at)}</span>
+            <span className={`text-xs font-bold px-2 py-0.5 rounded w-20 text-center ${STRIP_STYLE[a.kind] ?? "bg-slate-100"}`}>
+              {STRIP_TEXT[a.kind] ?? a.kind}
+            </span>
+            <span className={a.level === "critical" ? "font-bold text-red-700" : "text-slate-700"}>{a.title}</span>
+          </li>
+        ))}
+      </ol>
     </div>
   );
 }
