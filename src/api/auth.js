@@ -12,7 +12,7 @@ export function logout() {
   return api.post("/auth/logout", null, { skipSessionClear: true });
 }
 
-/** GET /auth/me → { username, role } */
+/** GET /auth/me → { user: { username, role, last_login_at }, expires_at } */
 export function getMe() {
   return api.get("/auth/me");
 }

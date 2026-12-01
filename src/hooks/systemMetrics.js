@@ -69,8 +69,8 @@ export function normalizeMetrics(raw) {
     diskAvail,
     diskPct,
     hostUptime: num(host.uptime_s, host.uptime),
-    procRss: num(proc.rss_bytes, proc.rss, proc.memory?.rss, proc.memory_rss_bytes),
-    procHeap: num(proc.heap_used_bytes, proc.heapUsed, proc.memory?.heapUsed),
+    procRss: num(proc.rss_bytes, proc.memory?.rss_bytes, proc.rss, proc.memory?.rss, proc.memory_rss_bytes),
+    procHeap: num(proc.heap_used_bytes, proc.memory?.heap_used_bytes, proc.heapUsed, proc.memory?.heapUsed),
     procUptime: num(proc.uptime_s, proc.uptime),
     services,
   };

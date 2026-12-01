@@ -63,7 +63,7 @@ function Dashboard({ authOff = false }) {
     // 새로고침 뒤에도 토큰이 아직 유효한지 서버에 확인한다 (401 → client.js 가 세션을 지운다 → 로그인 화면)
     let cancelled = false;
     getMe()
-      .then((r) => { if (!cancelled) setMe(r.data); })
+      .then((r) => { if (!cancelled) setMe(r.data?.user ?? r.data); })
       .catch(() => { /* 401 이면 client.js 가 세션을 지운다 */ });
     return () => { cancelled = true; };
   }, [authOff]);

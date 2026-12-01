@@ -1,7 +1,7 @@
 // 인증 목업 (개발 서버 전용 — 운영 빌드에는 들어가지 않는다). 형식은 Gateway(계약 F)와 같다.
 //   POST /api/v1/auth/login   { username, password } → 200 { access_token, token_type: "Bearer", user: { username, role } }
 //   POST /api/v1/auth/logout  → 204
-//   GET  /api/v1/auth/me      → 200 { username, role }
+//   GET  /api/v1/auth/me      → 200 { user: { username, role }, expires_at }
 //   실패는 v0.1 6장 형식: 401 { error: { code: "UNAUTHORIZED", message } }
 //
 // 목업 전용 단순화 (실제 Gateway 는 admin_users 테이블의 비밀번호 해시와 비교하고 HS256 으로 서명한다)
@@ -62,7 +62,7 @@ export const authHandlers = [
     if (!m) return unauthorized("인증 토큰이 없습니다.");
     try {
       const payload = fromB64url(m[1].split(".")[1]);
-      return HttpResponse.json({ username: payload.sub, role: payload.role });
+      return HttpResponse.json({ user: { username: payload.sub, role: payload.role }, expires_at: payload.exp ? new Date(payload.exp * 1000).toISOString() : null });
     } catch {
       return unauthorized("토큰 형식이 올바르지 않습니다.");
     }

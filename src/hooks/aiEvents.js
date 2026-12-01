@@ -96,12 +96,12 @@ export function classifyEvent(p) {
   };
   const cellText = base.cell ? `Cell ${base.cell}` : "팩";
 
-  if (p.event_type === "TRIPPED" && d.cause === "AI_CUTOFF") {
+  if (p.event_type === "TRIPPED" && (d.cause === "AI_CUTOFF" || d.cause === "AI_PROTECT")) {
     const lat = d.detect_latency_s != null ? ` · 주입 후 ${d.detect_latency_s}s 만에 탐지` : "";
     return {
       ...base, level: "critical", kind: "cutoff",
       title: `AI 판정으로 배터리 차단 — ${cellText} ${fault(p.fault_type)}`,
-      body: `${MODEL_LABELS[d.model] ?? d.model ?? "AI"} ${d.version ?? ""}${lat} · Nano 가 모든 출력을 즉시 차단(HOST_TRIP)`,
+      body: `${MODEL_LABELS[d.model] ?? d.model ?? "AI"} ${d.version ?? ""}${lat} · ${d.cause === "AI_PROTECT" ? "잔차 이상 확정 → 엣지가 시험을 멈추고 출력을 껐습니다" : "Nano 가 모든 출력을 즉시 차단(HOST_TRIP)"}`,
     };
   }
   if (p.event_type === "TRIPPED") {
