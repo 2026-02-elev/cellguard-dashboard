@@ -11,6 +11,7 @@ ENV VITE_API_BASE_URL=/api/v1
 # 비우면 wsUrl() 이 접속한 호스트로 wss://<host>/api/v1/ws 를 만든다
 ENV VITE_WS_URL=
 ENV VITE_USE_MOCK=false
+ENV VITE_AUTH_MODE=off
 # 빌드 후 산출물에 MSW 워커·목업 계정 값이 없는지 확인한다 (있으면 이미지 빌드 실패)
 RUN npm run build && npm run check:dist
 

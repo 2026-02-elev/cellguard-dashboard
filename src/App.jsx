@@ -20,10 +20,10 @@ import { useActiveRun } from "./hooks/useActiveRun";
 // 인증 (명세 2.1·6.1, 계약 F): 등록된 관리자만 로그인한다. Gateway 가 JWT(12시간)를 발급하고,
 // REST 는 Authorization: Bearer, WS 는 ?token= 으로 붙인다. 401 이면 세션을 지우고 로그인 화면으로 돌아간다.
 //
-// 인증 우회 — 개발 전용. VITE_AUTH_MODE=off 면 로그인 화면을 건너뛴다 (AUTH_REQUIRED=false 인 로컬 Gateway 용).
-// import.meta.env.DEV 가 false 인 프로덕션 빌드에서는 항상 false 로 고정되므로 VITE_AUTH_MODE 값과 무관하게 영향이 없다.
-// README "실행 모드" 참고.
-const AUTH_OFF = import.meta.env.DEV && import.meta.env.VITE_AUTH_MODE === "off";
+// 인증 우회. VITE_AUTH_MODE=off 면 로그인 화면을 건너뛴다 (Gateway AUTH_REQUIRED=false 와 짝).
+// 운영 빌드도 지금은 off 다 (Dockerfile): 관리자 계정을 두지 않기로 함 (2026-12-02). 로그인을 쓰려면
+// Gateway 에 계정을 만들고(scripts/create-admin.js) AUTH_REQUIRED=true, Dockerfile 의 VITE_AUTH_MODE=on 으로 바꾼다.
+const AUTH_OFF = import.meta.env.VITE_AUTH_MODE === "off";
 
 // 로그인 전에는 대시보드(개요·셀 상태)를 아예 렌더하지 않는다 → WS·REST 폴링도 시작되지 않는다.
 // 로그아웃·만료·토큰 삭제·401 이면 세션이 null 이 되어 대시보드가 언마운트되고(소켓 닫힘) 로그인 화면으로 돌아간다.
